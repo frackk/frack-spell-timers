@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -27,22 +26,25 @@ namespace FrackSpellTimers
         private static readonly Color Muted = Color.FromArgb(167, 181, 202);
         private static readonly Color Accent = Color.FromArgb(124, 232, 205);
         private static readonly Color PanelColor = Color.FromArgb(32, 42, 59);
-        private static readonly Keys[] Hotkeys = { Keys.F6, Keys.F7, Keys.F8, Keys.F9, Keys.F10, Keys.F11, Keys.F12 };
+        private static readonly string[] Roles = { "top", "jg", "mid", "adc", "supp" };
         private static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlashVoz", "hotkey.txt");
 
-        private readonly ComboBox hotkey = new ComboBox();
+        private readonly Button bindHotkey = new Button();
         private readonly ComboBox teleport = new ComboBox();
         private readonly NumericUpDown haste = new NumericUpDown();
         private readonly NumericUpDown level = new NumericUpDown();
         private readonly TextBox manual = new TextBox();
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
-        private readonly Timer keyboard = new Timer { Interval = 25 };
+        private readonly Timer keyboard = new Timer { Interval = 15 };
         private readonly Timer expiration = new Timer { Interval = 250 };
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly ActiveTimings timings = new ActiveTimings();
         private readonly TimingClipboard clipboard = new TimingClipboard();
+        private readonly RoleCard[] roleCards = new RoleCard[Roles.Length];
+        private HotkeyCapture hotkeyCapture;
+        private Keys hotkey = LoadHotkey();
         private Voice voice;
         private Microphone recording;
         private bool keyWasDown;
@@ -53,26 +55,23 @@ namespace FrackSpellTimers
         internal TimerWindow()
         {
             Text = "Frack’s Spell Timers";
-            ClientSize = new Size(504, 548);
+            ClientSize = new Size(504, 458);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(21, 28, 42);
+            BackColor = Color.FromArgb(19, 25, 35);
             ForeColor = Ink;
             Font = new Font("Segoe UI", 10);
 
-            AddLabel("Frack’s Spell Timers", 23, 18, 455, 42, 25, Ink, FontStyle.Bold);
-            AddLabel("Anotá los hechizos que viste usar en la Grieta.", 25, 65, 450, 26, 10, Muted);
-            AddLabel("Tecla para hablar", 25, 111, 204, 25, 10, Ink, FontStyle.Bold);
-            AddControl(hotkey, 372, 111, 106, 28);
-            hotkey.Items.AddRange(Array.ConvertAll(Hotkeys, key => (object)key));
-            hotkey.SelectedItem = LoadHotkey();
-            hotkey.SelectedIndexChanged += HotkeyChanged;
-            AddLabel("Mantenela, decí «trece veintidós jungla» y soltá.", 25, 146, 454, 27, 10, Muted);
+            AddLabel("Frack's Spell Timers", 23, 16, 455, 42, 23, Ink, FontStyle.Bold);
+            AddLabel("Tecla para hablar", 25, 68, 204, 25, 10, Ink, FontStyle.Bold);
+            AddControl(bindHotkey, 302, 64, 176, 32);
+            bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
+            bindHotkey.Click += (sender, args) => ToggleHotkeyCapture();
 
-            AddLabel("Probar por escrito", 25, 190, 440, 24, 10, Ink, FontStyle.Bold);
-            AddControl(manual, 25, 219, 326, 30);
+            AddLabel("Entrada manual", 25, 112, 440, 24, 10, Ink, FontStyle.Bold);
+            AddControl(manual, 25, 140, 326, 30);
             manual.Text = "13:22 jungla";
             manual.KeyDown += (sender, args) =>
             {
@@ -81,26 +80,23 @@ namespace FrackSpellTimers
                 CalculateManual();
             };
             var copy = new Button { Text = "Calcular y copiar" };
-            AddControl(copy, 359, 217, 119, 31);
+            AddControl(copy, 359, 137, 119, 31);
             copy.Click += (sender, args) => CalculateManual();
 
-            AddLabel("Aceleración de hechizos", 25, 267, 218, 25, 10, Ink);
+            AddLabel("Aceleración", 25, 181, 110, 25, 10, Ink);
             haste.Maximum = 200;
-            AddControl(haste, 255, 267, 69, 30);
-            AddLabel("0 si no hay", 338, 267, 140, 25, 9, Muted);
+            AddControl(haste, 139, 181, 66, 28);
+            AddLabel("Nivel para TP", 260, 181, 138, 25, 10, Ink);
+            level.Maximum = 18;
+            AddControl(level, 411, 181, 67, 28);
 
-            AddLabel("Teleport de top", 25, 305, 154, 26, 10, Ink);
-            AddControl(teleport, 177, 304, 301, 29);
+            AddLabel("Teleport de top", 25, 214, 154, 26, 10, Ink);
+            AddControl(teleport, 177, 214, 301, 29);
             teleport.Items.AddRange(new object[] { "Automático (rango)", "Equipado, sin mejora de top", "Gratis de la misión de top", "Equipado y mejorado por misión" });
             teleport.SelectedIndex = 0;
-            AddLabel("Nivel para Teleport", 25, 342, 210, 27, 10, Ink);
-            level.Maximum = 18;
-            AddControl(level, 255, 343, 69, 29);
-            AddLabel("0 si se desconoce", 338, 341, 140, 27, 9, Muted);
-
-            AddLabel("Timings activos", 25, 392, 280, 25, 10, Ink, FontStyle.Bold);
+            AddLabel("Timings activos", 25, 252, 280, 25, 10, Ink, FontStyle.Bold);
             var reset = new Button { Text = "Limpiar lista" };
-            AddControl(reset, 372, 386, 106, 30);
+            AddControl(reset, 372, 250, 106, 27);
             reset.Click += (sender, args) => ClearTimings();
             output.ReadOnly = true;
             output.TabStop = false;
@@ -108,11 +104,19 @@ namespace FrackSpellTimers
             output.ScrollBars = ScrollBars.Vertical;
             output.AccessibleName = "Timings activos";
             output.Font = new Font("Consolas", 15, FontStyle.Bold);
-            AddControl(output, 25, 424, 453, 66);
+            AddControl(output, 25, 285, 453, 53);
             output.ForeColor = Accent;
             status.ForeColor = Muted;
-            status.SetBounds(25, 503, 453, 42);
+            status.SetBounds(25, 344, 453, 24);
             Controls.Add(status);
+
+            for (int i = 0; i < Roles.Length; i++)
+            {
+                var card = new RoleCard(Roles[i], i);
+                card.SetBounds(25 + i * 92, 372, 85, 76);
+                Controls.Add(card);
+                roleCards[i] = card;
+            }
 
             keyboard.Tick += CheckKey;
             expiration.Tick += (sender, args) => RefreshExpirations();
@@ -131,7 +135,7 @@ namespace FrackSpellTimers
                     return;
                 }
                 voice = result;
-                keyWasDown = IsHotkeyDown();
+                keyWasDown = HotkeyCapture.IsDown(hotkey);
                 keyboard.Start();
                 status.Text = "Listo para escuchar.";
             }
@@ -143,7 +147,15 @@ namespace FrackSpellTimers
 
         private async void CheckKey(object sender, EventArgs args)
         {
-            bool down = IsHotkeyDown();
+            if (hotkeyCapture != null)
+            {
+                Keys selected = hotkeyCapture.Read();
+                if (selected != Keys.None) SaveHotkey(selected);
+                return;
+            }
+            if (voice == null) return;
+
+            bool down = HotkeyCapture.IsDown(hotkey);
             if (down == keyWasDown) return;
             keyWasDown = down;
             if (decoding) return;
@@ -153,6 +165,7 @@ namespace FrackSpellTimers
                 try
                 {
                     recording = new Microphone();
+                    Feedback.Listening();
                     status.Text = "Escuchando…";
                 }
                 catch (InvalidOperationException error) { status.Text = error.Message; }
@@ -216,20 +229,27 @@ namespace FrackSpellTimers
             timings.Report(command, ready, reportedAt);
             output.Text = timings.Text;
             bool copied = clipboard.Write(Handle, output.Text, onlyIfOwned: false);
-            clipboardPending = !copied;
+            if (copied)
+            {
+                clipboardPending = false;
+                Feedback.Copied();
+            }
             status.Text = copied ? "Lista copiada." : "Portapapeles ocupado. Volvé a dictar o a enviar la entrada.";
+            RefreshRoleCards(clock.Elapsed);
             UpdateExpirationTimer();
         }
 
         private void RefreshExpirations()
         {
-            if (timings.Expire(clock.Elapsed))
+            TimeSpan now = clock.Elapsed;
+            if (timings.Expire(now))
             {
                 output.Text = timings.Text;
                 clipboardPending = true;
             }
             if (clipboardPending)
                 clipboardPending = !clipboard.Write(Handle, output.Text, onlyIfOwned: true);
+            if (WindowState != FormWindowState.Minimized) RefreshRoleCards(now);
             UpdateExpirationTimer();
         }
 
@@ -243,6 +263,7 @@ namespace FrackSpellTimers
             }
             timings.Clear();
             output.Clear();
+            RefreshRoleCards(clock.Elapsed);
             clipboardPending = !clipboard.Write(Handle, "", onlyIfOwned: true);
             status.Text = "Lista limpia.";
             UpdateExpirationTimer();
@@ -253,21 +274,45 @@ namespace FrackSpellTimers
             expiration.Enabled = timings.Count > 0 || clipboardPending;
         }
 
-        private bool IsHotkeyDown() { return (GetAsyncKeyState((int)(Keys)hotkey.SelectedItem) & 0x8000) != 0; }
-
-        private void HotkeyChanged(object sender, EventArgs args)
+        private void RefreshRoleCards(TimeSpan now)
         {
-            if (recording != null)
+            foreach (RoleCard card in roleCards) card.Update(timings, now);
+        }
+
+        private void ToggleHotkeyCapture()
+        {
+            if (hotkeyCapture != null)
             {
-                recording.Dispose();
-                recording = null;
+                EndHotkeyCapture();
+                status.Text = "Cambio cancelado.";
+                return;
             }
-            keyWasDown = IsHotkeyDown();
+
+            if (recording != null) recording.Dispose();
+            recording = null;
+            hotkeyCapture = new HotkeyCapture();
+            keyboard.Start();
+            bindHotkey.Text = "Cancelar";
+            status.Text = "Presioná la tecla que querés usar.";
+        }
+
+        private void EndHotkeyCapture()
+        {
+            hotkeyCapture = null;
+            keyboard.Enabled = voice != null;
+            keyWasDown = HotkeyCapture.IsDown(hotkey);
+            bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
+        }
+
+        private void SaveHotkey(Keys selected)
+        {
+            hotkey = selected;
+            EndHotkeyCapture();
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
-                File.WriteAllText(SettingsFile, hotkey.SelectedItem.ToString());
-                if (voice != null) status.Text = "Tecla guardada.";
+                File.WriteAllText(SettingsFile, hotkey.ToString());
+                status.Text = "Tecla guardada.";
             }
             catch (IOException) { status.Text = "La tecla se cambió para esta sesión."; }
             catch (UnauthorizedAccessException) { status.Text = "La tecla se cambió para esta sesión."; }
@@ -279,11 +324,24 @@ namespace FrackSpellTimers
             {
                 Keys saved;
                 if (File.Exists(SettingsFile) && Enum.TryParse(File.ReadAllText(SettingsFile), out saved) &&
-                    Array.IndexOf(Hotkeys, saved) >= 0) return saved;
+                    HotkeyCapture.IsKeyboardKey(saved)) return saved;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return Keys.F8;
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (hotkeyCapture != null) return true;
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (roleCards != null && roleCards[Roles.Length - 1] != null && WindowState != FormWindowState.Minimized)
+                RefreshRoleCards(clock.Elapsed);
         }
 
         protected override void Dispose(bool disposing)
@@ -317,6 +375,5 @@ namespace FrackSpellTimers
             Controls.Add(control);
         }
 
-        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
     }
 }

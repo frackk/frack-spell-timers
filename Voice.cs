@@ -11,7 +11,7 @@ namespace FrackSpellTimers
 {
     internal sealed class Voice : IDisposable
     {
-        private const float MinimumConfidence = 0.62f;
+        private const float MinimumConfidence = 0.57f;
         private readonly SpeechRecognitionEngine engine;
 
         internal Voice()
@@ -27,8 +27,8 @@ namespace FrackSpellTimers
             {
                 engine.InitialSilenceTimeout = TimeSpan.FromSeconds(2);
                 engine.BabbleTimeout = TimeSpan.FromSeconds(2);
-                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(180);
-                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(550);
+                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(130);
+                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(320);
                 engine.LoadGrammar(CreateGrammar(recognizer.Culture));
             }
             catch
@@ -48,9 +48,7 @@ namespace FrackSpellTimers
                 {
                     RecognitionResult result = engine.Recognize();
                     if (result == null || result.Confidence < MinimumConfidence) return null;
-                    SemanticValue data = result.Semantics;
-                    return new Command((int)data["minute"].Value, (int)data["second"].Value,
-                        (string)data["role"].Value, data.ContainsKey("spell") ? (string)data["spell"].Value : "flash");
+                    return ReadCommand(result);
                 }
                 finally
                 {
@@ -59,13 +57,29 @@ namespace FrackSpellTimers
             }
         }
 
+        internal Command Emulate(string text)
+        {
+            var result = engine.EmulateRecognize(text);
+            return result == null ? null : ReadCommand(result);
+        }
+
+        private static Command ReadCommand(RecognitionResult result)
+        {
+            SemanticValue data = result.Semantics;
+            int second = data.ContainsKey("second") ? (int)data["second"].Value : 0;
+            return new Command((int)data["minute"].Value, second,
+                (string)data["role"].Value, data.ContainsKey("spell") ? (string)data["spell"].Value : "flash");
+        }
+
         internal static Grammar CreateGrammar(CultureInfo culture)
         {
             var phrase = new GrammarBuilder { Culture = culture };
             phrase.Append(new SemanticResultKey("minute", NumberChoices(100, culture)));
-            phrase.Append(new GrammarBuilder(new Choices("con", "minutos", "minuto", "dos puntos")) { Culture = culture }, 0, 1);
-            phrase.Append(new SemanticResultKey("second", NumberChoices(60, culture)));
-            phrase.Append(new GrammarBuilder("segundos") { Culture = culture }, 0, 1);
+            var seconds = new GrammarBuilder { Culture = culture };
+            seconds.Append(new GrammarBuilder(new Choices("con", "minutos", "minuto", "dos puntos")) { Culture = culture }, 0, 1);
+            seconds.Append(new SemanticResultKey("second", NumberChoices(60, culture)));
+            seconds.Append(new GrammarBuilder("segundos") { Culture = culture }, 0, 1);
+            phrase.Append(seconds, 0, 1);
             phrase.Append(new SemanticResultKey("role", LabelChoices(Command.Roles, culture)));
             var spell = new GrammarBuilder { Culture = culture };
             spell.Append(new SemanticResultKey("spell", LabelChoices(Command.Spells, culture)));

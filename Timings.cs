@@ -25,6 +25,23 @@ namespace FrackSpellTimers
 
         internal string Text { get { return string.Join(", ", entries.Select(entry => entry.Text)); } }
 
+        internal string Countdown(string role, TimeSpan now, out string spell)
+        {
+            Timing next = null;
+            foreach (Timing entry in entries)
+                if (entry.Role == role && entry.ExpiresAt > now && (next == null || entry.ExpiresAt < next.ExpiresAt))
+                    next = entry;
+
+            spell = next == null ? "" : next.Spell;
+            return next == null ? "—" : FormatTime((int)Math.Ceiling((next.ExpiresAt - now).TotalSeconds));
+        }
+
+        private static string FormatTime(int seconds)
+        {
+            return (seconds / 60).ToString("00", CultureInfo.InvariantCulture) + ":" +
+                (seconds % 60).ToString("00", CultureInfo.InvariantCulture);
+        }
+
         private sealed class Timing
         {
             internal readonly string Role;
@@ -45,11 +62,6 @@ namespace FrackSpellTimers
                 Text = when + Role + (Spell == "flash" ? "" : " " + Spell);
             }
 
-            private static string FormatTime(int seconds)
-            {
-                return (seconds / 60).ToString("00", CultureInfo.InvariantCulture) + ":" +
-                    (seconds % 60).ToString("00", CultureInfo.InvariantCulture);
-            }
         }
     }
 }

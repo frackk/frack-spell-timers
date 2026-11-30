@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3 · 2026-11-30
+
+- Se puede grabar la tecla para hablar con **Cambiar**. Acepta letras, números, teclado numérico y teclas de función.
+- Dos sonidos cortos indican que empezó la grabación y que la lista ya quedó copiada.
+- Los segundos son opcionales. «Quince support» cuenta como `15:00 support`. Se redujo la espera de cierre del reconocedor y se ajustó el umbral de confianza.
+- La fila de roles muestra cuánto falta para el próximo hechizo anotado de cada uno. Se achicó la ventana y se quitaron los textos de ejemplo de la cabecera.
+
 ## v0.2 · 2026-11-30
 
 - El portapapeles copia una sola línea con todos los timings activos, por ejemplo `18:22jg, 20:27supp`. Flash queda implícito.

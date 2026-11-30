@@ -8,7 +8,9 @@ Calculadora de cooldowns para League of Legends. Dictás el minuto en el que vis
 2. Mantené **F8**, decí «trece veintidós jungla» y soltá. Queda `18:22jg`.
 3. Después decí «quince veintisiete support». Queda `18:22jg, 20:27supp`.
 
-Se puede cambiar la tecla de F6 a F12. Si preferís escribir, poné `13:22 jungla` y presioná Enter. Para ADC sirven «a de ce» y «ad carry». Para support sirven «sup» y «support». Las salidas son `top`, `jg`, `mid`, `adc` y `supp`.
+Para cambiar la tecla, hacé clic en **Cambiar** y presioná la que quieras usar. Un sonido corto avisa que empezó a grabar y otro confirma que la lista se copió. Si preferís escribir, poné `13:22 jungla` y presioná Enter. Si omitís los segundos, se toman como `00`. Por ejemplo, «quince support» da `20:00supp` con aceleración 0.
+
+Para ADC sirven «a de ce» y «ad carry». Para support sirven «sup» y «support». Las salidas son `top`, `jg`, `mid`, `adc` y `supp`. La cuenta regresiva de cada rol muestra el próximo hechizo que vence. El guion indica que no hay un timing registrado para ese rol.
 
 Flash es el hechizo predeterminado. Para otro, decilo al final. Por ejemplo, `15:27 support ignite` produce `18:27supp ignite` con aceleración 0. La aceleración se configura antes de cargar el timing. Teleport puede devolver un rango según la variante y el nivel. En ese caso se conserva hasta el último segundo del rango.
 

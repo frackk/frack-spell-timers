@@ -48,7 +48,7 @@ namespace FrackSpellTimers
         internal static bool TryParse(string text, out Command command)
         {
             command = null;
-            Match time = Regex.Match(Normalize(text), @"^([0-9]{1,2})(?:\s*:\s*|\s+)([0-5]?[0-9])\s+(.+)$");
+            Match time = Regex.Match(Normalize(text), @"^([0-9]{1,2})(?:(?:\s*:\s*|\s+)([0-5]?[0-9]))?\s+(.+)$");
             if (!time.Success) return false;
 
             string tail = time.Groups[3].Value;
@@ -60,7 +60,8 @@ namespace FrackSpellTimers
                     string spokenSpell = tail.Substring(alias.Length).Trim();
                     string spell = spokenSpell.Length == 0 ? "flash" : FindSpell(spokenSpell);
                     if (spell == null) continue;
-                    command = new Command(int.Parse(time.Groups[1].Value), int.Parse(time.Groups[2].Value), role.Key, spell);
+                    int second = time.Groups[2].Success ? int.Parse(time.Groups[2].Value) : 0;
+                    command = new Command(int.Parse(time.Groups[1].Value), second, role.Key, spell);
                     return true;
                 }
             }

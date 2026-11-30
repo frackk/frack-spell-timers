@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Windows.Forms;
 
 namespace FrackSpellTimers
 {
@@ -22,6 +23,9 @@ namespace FrackSpellTimers
                     Expect("15:29 ADC", "20:29adc");
                     Expect("15:27 support", "20:27supp");
                     Expect("15:27 sup", "20:27supp");
+                    Expect("15 support", "20:00supp");
+                    Expect("4 jungla", "09:00jg");
+                    Expect("15 adc ignite", "18:00adc ignite");
                     Expect("11:55 mid fantasma", "15:55mid ghost");
                     Expect("11:55 top extenuar", "15:55top exhaust");
                     Expect("11:55 supp limpiar", "15:55supp cleanse");
@@ -37,12 +41,16 @@ namespace FrackSpellTimers
                     Expect("09:59 mid tp", "14:00mid tp", 0, Teleport.Picked, 10);
                     Reject("12:60 jungla");
                     Reject("12:53");
+                    Reject("15: support");
                     Reject("12:53 jungla smite");
                     Reject("12:53 jungla flash extra");
-                    log.WriteLine("OK: 26 casos de entradas y cooldowns.");
+                    log.WriteLine("OK: 30 casos de entradas y cooldowns.");
 
                     CheckActiveTimings();
                     log.WriteLine("OK: acumulación, vencimientos individuales, reemplazos y reinicio de lista.");
+
+                    CheckHotkeys();
+                    log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
 
                     using (var window = new TimerWindow()) { window.CreateControl(); }
                     log.WriteLine("OK: ventana de Windows inicializada.");
@@ -51,12 +59,19 @@ namespace FrackSpellTimers
                     Voice.CreateGrammar(CultureInfo.GetCultureInfo("es-ES"));
                     log.WriteLine("OK: gramática de voz compilada en {0} ms.", clock.ElapsedMilliseconds);
 
-                    try
-                    {
-                        using (var engine = new Voice()) { }
-                        log.WriteLine("OK: reconocedor local de español cargado.");
-                    }
+                    Voice engine = null;
+                    try { engine = new Voice(); }
                     catch (InvalidOperationException error) { log.WriteLine("Voz pendiente en este entorno: " + error.Message); }
+                    if (engine != null)
+                    {
+                        using (engine)
+                        {
+                            CheckUtterance(engine.Emulate("quince support"), 15, 0, "supp", "flash");
+                            CheckUtterance(engine.Emulate("trece veintidós jungla"), 13, 22, "jg", "flash");
+                            CheckUtterance(engine.Emulate("quince support ignite"), 15, 0, "supp", "ignite");
+                        }
+                        log.WriteLine("OK: comandos de voz emulados con y sin segundos.");
+                    }
                     return 0;
                 }
                 catch (Exception error)
@@ -74,10 +89,17 @@ namespace FrackSpellTimers
             Track(timings, "15:27 support", 125);
             Track(timings, "15:29 AD carry", 127);
             Equal(timings.Text, "18:22jg, 20:27supp, 20:29adc");
+            string spell;
+            Equal(timings.Countdown("top", TimeSpan.FromSeconds(127), out spell), "—");
+            Equal(spell, "");
+            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(299.5), out spell), "00:01");
+            Equal(spell, "flash");
             timings.Expire(TimeSpan.FromSeconds(299.999));
             Equal(timings.Text, "18:22jg, 20:27supp, 20:29adc");
             timings.Expire(TimeSpan.FromSeconds(300));
             Equal(timings.Text, "20:27supp, 20:29adc");
+            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(300), out spell), "—");
+            Equal(timings.Countdown("adc", TimeSpan.FromSeconds(300), out spell), "02:07");
             timings.Expire(TimeSpan.FromSeconds(425));
             Equal(timings.Text, "20:29adc");
             timings.Expire(TimeSpan.FromSeconds(427));
@@ -88,10 +110,14 @@ namespace FrackSpellTimers
             Track(timings, "25:18 top destello", 456);
             Track(timings, "25:17 top destello", 455);
             Equal(timings.Text, "28:42-31:42top tp, 30:18top");
+            Equal(timings.Countdown("top", TimeSpan.FromSeconds(500), out spell), "04:16");
+            Equal(spell, "flash");
             timings.Expire(TimeSpan.FromSeconds(755));
             Equal(timings.Text, "28:42-31:42top tp, 30:18top");
             timings.Expire(TimeSpan.FromSeconds(756));
             Equal(timings.Text, "28:42-31:42top tp");
+            Equal(timings.Countdown("top", TimeSpan.FromSeconds(756), out spell), "01:24");
+            Equal(spell, "tp");
             timings.Expire(TimeSpan.FromSeconds(840));
             Equal(timings.Text, "");
 
@@ -99,6 +125,22 @@ namespace FrackSpellTimers
             timings.Clear();
             Equal(timings.Text, "");
             if (timings.Count != 0) throw new InvalidOperationException("La lista no se reinició.");
+        }
+
+        private static void CheckHotkeys()
+        {
+            var keys = new[] { Keys.A, Keys.D5, Keys.NumPad5, Keys.LControlKey,
+                Keys.F8, Keys.Tab, Keys.Space, Keys.Escape, Keys.Enter };
+            foreach (var key in keys)
+                if (!HotkeyCapture.IsKeyboardKey(key)) throw new InvalidOperationException("Tecla rechazada: " + key);
+            Equal(HotkeyCapture.Display(Keys.D5), "5");
+            Equal(HotkeyCapture.Display(Keys.NumPad5), "Num 5");
+        }
+
+        private static void CheckUtterance(Command command, int minute, int second, string role, string spell)
+        {
+            if (command == null || command.Minute != minute || command.Second != second || command.Role != role || command.Spell != spell)
+                throw new InvalidOperationException("El dictado emulado no produjo el resultado esperado.");
         }
 
         private static void Expect(string text, string expected, int haste = 0, Teleport teleport = Teleport.Auto, int level = 0)
