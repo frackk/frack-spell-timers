@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4 · 2026-11-30
+
+- Se agregaron sonidos cortos para botones, teclas, cambios de valor, inicio de grabación y copia.
+- La fila de roles admite iconos. Las tarjetas se ampliaron para dar más espacio al icono y a la cuenta regresiva.
+- Se unificaron los colores de los campos y botones. La aceleración y el nivel de TP tienen controles `−` y `+` y conservan la entrada por teclado.
+
 ## v0.3 · 2026-11-30
 
 - Se puede grabar la tecla para hablar con **Cambiar**. Acepta letras, números, teclado numérico y teclas de función.

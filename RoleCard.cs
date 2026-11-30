@@ -1,27 +1,39 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Windows.Forms;
 
 namespace FrackSpellTimers
 {
     internal sealed class RoleCard : Control
     {
-        private readonly int lane;
-        private readonly Font counterFont = new Font("Consolas", 14, FontStyle.Bold);
+        private readonly Bitmap icon;
+        private readonly Font counterFont = new Font("Consolas", 15, FontStyle.Bold);
         private readonly Font captionFont = new Font("Segoe UI", 8);
-        private static readonly Color Dim = Color.FromArgb(143, 157, 177);
-        private static readonly Color Accent = Color.FromArgb(123, 222, 200);
         private string remaining = "—";
         private string spell = "";
 
-        internal RoleCard(string role, int lane)
+        internal RoleCard(string role)
         {
             Text = role;
-            this.lane = lane;
-            BackColor = Color.FromArgb(28, 37, 51);
+            icon = LoadIcon(role);
+            BackColor = Theme.Field;
             DoubleBuffered = true;
             AccessibleName = role;
+        }
+
+        private static Bitmap LoadIcon(string role)
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Media", "Roles", role + ".png");
+            try
+            {
+                if (!File.Exists(path)) return null;
+                using (var image = Image.FromFile(path)) return new Bitmap(image);
+            }
+            catch (IOException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         internal void Update(ActiveTimings timings, TimeSpan now)
@@ -38,31 +50,26 @@ namespace FrackSpellTimers
         protected override void OnPaint(PaintEventArgs e)
         {
             var graphics = e.Graphics;
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            int center = Width / 2;
-            int scale = Math.Max(1, DeviceDpi / 96);
-            using (var pen = new Pen(Dim, 1.3f * scale))
-            using (var fill = new SolidBrush(spell.Length == 0 ? Dim : Accent))
+            bool active = spell.Length > 0;
+            using (var border = new Pen(Theme.Line))
+                graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+            if (icon != null)
             {
-                float x = center - 7 * scale;
-                float y = 8 * scale;
-                graphics.DrawRectangle(pen, x, y, 14 * scale, 14 * scale);
-                if (lane == 1)
-                    graphics.FillEllipse(fill, x + 4 * scale, y + 4 * scale, 6 * scale, 6 * scale);
-                else
-                {
-                    int laneX = lane == 0 ? 1 : lane == 2 ? 5 : 9;
-                    int laneY = lane == 0 ? 1 : lane == 2 ? 5 : 9;
-                    graphics.FillRectangle(fill, x + laneX * scale, y + laneY * scale, 4 * scale, 4 * scale);
-                    if (lane == 4) graphics.FillRectangle(fill, x + 4 * scale, y + 9 * scale, 3 * scale, 4 * scale);
-                }
+                int size = ScaleY(29);
+                int width = Math.Max(1, size * icon.Width / Math.Max(icon.Width, icon.Height));
+                int height = Math.Max(1, size * icon.Height / Math.Max(icon.Width, icon.Height));
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                graphics.DrawImage(icon, (Width - width) / 2, ScaleY(9) + (size - height) / 2, width, height);
             }
 
             var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
-            TextRenderer.DrawText(graphics, Text.ToUpperInvariant(), captionFont, new Rectangle(0, 24 * scale, Width, 15 * scale), Dim, flags);
-            TextRenderer.DrawText(graphics, remaining, counterFont, new Rectangle(0, 39 * scale, Width, 24 * scale), spell.Length == 0 ? Dim : Accent, flags);
-            TextRenderer.DrawText(graphics, spell, captionFont, new Rectangle(0, 61 * scale, Width, 15 * scale), Dim, flags);
+            TextRenderer.DrawText(graphics, Text.ToUpperInvariant(), captionFont, new Rectangle(0, ScaleY(40), Width, ScaleY(16)), Theme.Muted, flags);
+            TextRenderer.DrawText(graphics, remaining, counterFont, new Rectangle(0, ScaleY(55), Width, ScaleY(25)), active ? Theme.Accent : Theme.Muted, flags);
+            TextRenderer.DrawText(graphics, spell, captionFont, new Rectangle(0, ScaleY(79), Width, ScaleY(16)), Theme.Muted, flags);
         }
+
+        private int ScaleY(int pixels) { return Height * pixels / 96; }
 
         protected override void Dispose(bool disposing)
         {
@@ -70,6 +77,7 @@ namespace FrackSpellTimers
             {
                 counterFont.Dispose();
                 captionFont.Dispose();
+                if (icon != null) icon.Dispose();
             }
             base.Dispose(disposing);
         }

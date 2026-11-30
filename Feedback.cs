@@ -7,17 +7,71 @@ namespace FrackSpellTimers
 {
     internal static class Feedback
     {
-        private static readonly SoundPlayer StartTone = Tone(630, 42, 750);
-        private static readonly SoundPlayer CopiedTone = Tone(930, 64, 1140);
+        private static readonly Lazy<SoundPlayer> StartTone = Sample("listen", 0.16, 630, 42);
+        private static readonly Lazy<SoundPlayer> CopiedTone = Sample("copied", 0.28, 930, 64);
+        private static readonly Lazy<SoundPlayer> ClickTone = Sample("click", 0.20, 520, 36);
+        private static readonly Lazy<SoundPlayer> ChangeTone = Sample("change", 0.18, 670, 38);
+        private static readonly Lazy<SoundPlayer> ClearTone = Sample("clear", 0.22, 390, 48);
+        private static readonly Lazy<SoundPlayer> KeyTone = Sample("key", 0.12, 410, 28);
 
-        internal static void Listening() { Play(StartTone); }
-        internal static void Copied() { Play(CopiedTone); }
+        internal static void Listening() { Play(StartTone.Value); }
+        internal static void Copied() { Play(CopiedTone.Value); }
+        internal static void Click() { Play(ClickTone.Value); }
+        internal static void Change() { Play(ChangeTone.Value); }
+        internal static void Clear() { Play(ClearTone.Value); }
+        internal static void Key() { Play(KeyTone.Value); }
 
         private static void Play(SoundPlayer tone)
         {
             try { tone.Play(); }
             catch (InvalidOperationException) { }
             catch (TimeoutException) { }
+        }
+
+        private static Lazy<SoundPlayer> Sample(string name, double gain, int frequency, int duration)
+        {
+            return new Lazy<SoundPlayer>(() =>
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Media", "Sounds", name + ".wav");
+                try
+                {
+                    byte[] wave = File.ReadAllBytes(path);
+                    if (ApplyGain(wave, gain)) return new SoundPlayer(new MemoryStream(wave, false));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                return Tone(frequency, duration, 740);
+            });
+        }
+
+        internal static bool ApplyGain(byte[] wave, double gain)
+        {
+            if (wave.Length < 44 || Encoding.ASCII.GetString(wave, 0, 4) != "RIFF" ||
+                Encoding.ASCII.GetString(wave, 8, 4) != "WAVE") return false;
+
+            bool pcm16 = false;
+            for (int chunk = 12; chunk <= wave.Length - 8;)
+            {
+                string name = Encoding.ASCII.GetString(wave, chunk, 4);
+                int length = BitConverter.ToInt32(wave, chunk + 4);
+                int start = chunk + 8;
+                if (length < 0 || length > wave.Length - start) return false;
+                if (name == "fmt " && length >= 16)
+                    pcm16 = BitConverter.ToInt16(wave, start) == 1 && BitConverter.ToInt16(wave, start + 14) == 16;
+                if (name == "data")
+                {
+                    if (!pcm16 || length == 0 || length % 2 != 0) return false;
+                    for (int i = start; i < start + length; i += 2)
+                    {
+                        short sample = (short)(BitConverter.ToInt16(wave, i) * gain);
+                        wave[i] = (byte)sample;
+                        wave[i + 1] = (byte)(sample >> 8);
+                    }
+                    return true;
+                }
+                chunk = start + length + (length & 1);
+            }
+            return false;
         }
 
         private static SoundPlayer Tone(int frequency, int milliseconds, int volume)

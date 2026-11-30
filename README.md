@@ -30,6 +30,8 @@ El ejecutable queda en `bin/FrackSpellTimers.exe`. La opción `-Check` verifica 
 
 El historial de cambios está en [CHANGELOG.md](CHANGELOG.md).
 
+La aplicación admite recursos locales junto al ejecutable. Las muestras PCM de 16 bits se leen de `Media/Sounds/` y los iconos PNG de `Media/Roles/`. Si falta una muestra, se usa un sonido integrado. Si falta un icono, la tarjeta muestra el nombre del rol.
+
 ## Referencias
 
 - [Cooldown base de Flash](https://wiki.leagueoflegends.com/en-us/Flash)

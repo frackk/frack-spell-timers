@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Windows.Forms;
@@ -54,6 +55,7 @@ namespace FrackSpellTimers
 
                     using (var window = new TimerWindow()) { window.CreateControl(); }
                     log.WriteLine("OK: ventana de Windows inicializada.");
+                    CheckMedia(log);
 
                     var clock = Stopwatch.StartNew();
                     Voice.CreateGrammar(CultureInfo.GetCultureInfo("es-ES"));
@@ -80,6 +82,30 @@ namespace FrackSpellTimers
                     return 1;
                 }
             }
+        }
+
+        private static void CheckMedia(TextWriter log)
+        {
+            string media = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Media");
+            if (!Directory.Exists(media)) return;
+
+            int audioCount = 0;
+            string sounds = Path.Combine(media, "Sounds");
+            if (Directory.Exists(sounds))
+                foreach (string path in Directory.GetFiles(sounds, "*.wav"))
+                {
+                    if (!Feedback.ApplyGain(File.ReadAllBytes(path), 0.2))
+                        throw new InvalidOperationException("Muestra WAV inválida: " + Path.GetFileName(path));
+                    audioCount++;
+                }
+
+            int iconCount = 0;
+            string roles = Path.Combine(media, "Roles");
+            if (Directory.Exists(roles))
+                foreach (string path in Directory.GetFiles(roles, "*.png"))
+                    using (var icon = new Bitmap(path)) { iconCount++; }
+
+            log.WriteLine("OK: {0} sonidos WAV y {1} iconos PNG locales.", audioCount, iconCount);
         }
 
         private static void CheckActiveTimings()

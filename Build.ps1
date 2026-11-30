@@ -11,6 +11,11 @@ $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Selec
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$executable" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/reference:$($speech.FullName)" $sources
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar Frack''s Spell Timers.' }
 
+$media = Join-Path $PSScriptRoot 'Media'
+if (Test-Path -LiteralPath $media -PathType Container) {
+    Copy-Item -LiteralPath $media -Destination $bin -Recurse -Force
+}
+
 if ($args -contains '-Check') {
     $report = Join-Path $bin 'verificacion.txt'
     $process = Start-Process -FilePath $executable -ArgumentList @('--check', ('"' + $report + '"')) -WindowStyle Hidden -PassThru -Wait

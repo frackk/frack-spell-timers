@@ -22,18 +22,15 @@ namespace FrackSpellTimers
 
     internal sealed class TimerWindow : Form
     {
-        private static readonly Color Ink = Color.FromArgb(236, 240, 248);
-        private static readonly Color Muted = Color.FromArgb(167, 181, 202);
-        private static readonly Color Accent = Color.FromArgb(124, 232, 205);
-        private static readonly Color PanelColor = Color.FromArgb(32, 42, 59);
         private static readonly string[] Roles = { "top", "jg", "mid", "adc", "supp" };
         private static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlashVoz", "hotkey.txt");
 
         private readonly Button bindHotkey = new Button();
-        private readonly ComboBox teleport = new ComboBox();
-        private readonly NumericUpDown haste = new NumericUpDown();
-        private readonly NumericUpDown level = new NumericUpDown();
+        private readonly ChoiceField teleport = new ChoiceField("Automático (rango)", "Equipado, sin mejora de top",
+            "Gratis de la misión de top", "Equipado y mejorado por misión");
+        private readonly ValueStepper haste = new ValueStepper("aceleración", 200);
+        private readonly ValueStepper level = new ValueStepper("nivel para TP", 18);
         private readonly TextBox manual = new TextBox();
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
@@ -55,24 +52,25 @@ namespace FrackSpellTimers
         internal TimerWindow()
         {
             Text = "Frack’s Spell Timers";
-            ClientSize = new Size(504, 458);
+            ClientSize = new Size(504, 490);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(19, 25, 35);
-            ForeColor = Ink;
+            BackColor = Theme.Background;
+            ForeColor = Theme.Ink;
             Font = new Font("Segoe UI", 10);
 
-            AddLabel("Frack's Spell Timers", 23, 16, 455, 42, 23, Ink, FontStyle.Bold);
-            AddLabel("Tecla para hablar", 25, 68, 204, 25, 10, Ink, FontStyle.Bold);
+            AddLabel("Frack's Spell Timers", 23, 16, 455, 42, 23, Theme.Ink, FontStyle.Bold);
+            AddLabel("Tecla para hablar", 25, 68, 204, 25, 10, Theme.Muted, FontStyle.Bold);
             AddControl(bindHotkey, 302, 64, 176, 32);
             bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
             bindHotkey.Click += (sender, args) => ToggleHotkeyCapture();
 
-            AddLabel("Entrada manual", 25, 112, 440, 24, 10, Ink, FontStyle.Bold);
-            AddControl(manual, 25, 140, 326, 30);
+            AddLabel("Entrada manual", 25, 109, 440, 24, 10, Theme.Muted, FontStyle.Bold);
+            AddTextField(manual, 25, 137, 324, 32);
             manual.Text = "13:22 jungla";
+            manual.KeyPress += (sender, args) => { if (!char.IsControl(args.KeyChar)) Feedback.Key(); };
             manual.KeyDown += (sender, args) =>
             {
                 if (args.KeyCode != Keys.Enter) return;
@@ -80,40 +78,37 @@ namespace FrackSpellTimers
                 CalculateManual();
             };
             var copy = new Button { Text = "Calcular y copiar" };
-            AddControl(copy, 359, 137, 119, 31);
+            AddControl(copy, 359, 137, 119, 32);
+            Theme.StyleButton(copy, primary: true);
             copy.Click += (sender, args) => CalculateManual();
 
-            AddLabel("Aceleración", 25, 181, 110, 25, 10, Ink);
-            haste.Maximum = 200;
-            AddControl(haste, 139, 181, 66, 28);
-            AddLabel("Nivel para TP", 260, 181, 138, 25, 10, Ink);
-            level.Maximum = 18;
-            AddControl(level, 411, 181, 67, 28);
+            AddLabel("Aceleración", 25, 184, 110, 25, 10, Theme.Muted);
+            AddControl(haste, 139, 181, 90, 30);
+            AddLabel("Nivel para TP", 259, 184, 116, 25, 10, Theme.Muted);
+            AddControl(level, 388, 181, 90, 30);
 
-            AddLabel("Teleport de top", 25, 214, 154, 26, 10, Ink);
-            AddControl(teleport, 177, 214, 301, 29);
-            teleport.Items.AddRange(new object[] { "Automático (rango)", "Equipado, sin mejora de top", "Gratis de la misión de top", "Equipado y mejorado por misión" });
-            teleport.SelectedIndex = 0;
-            AddLabel("Timings activos", 25, 252, 280, 25, 10, Ink, FontStyle.Bold);
+            AddLabel("Teleport de top", 25, 224, 154, 26, 10, Theme.Muted);
+            AddControl(teleport, 139, 224, 339, 29);
+            teleport.AccessibleName = "Teleport de top";
+            AddLabel("Timings activos", 25, 263, 280, 25, 10, Theme.Muted, FontStyle.Bold);
             var reset = new Button { Text = "Limpiar lista" };
-            AddControl(reset, 372, 250, 106, 27);
+            AddControl(reset, 372, 260, 106, 28);
             reset.Click += (sender, args) => ClearTimings();
             output.ReadOnly = true;
             output.TabStop = false;
             output.Multiline = true;
-            output.ScrollBars = ScrollBars.Vertical;
             output.AccessibleName = "Timings activos";
             output.Font = new Font("Consolas", 15, FontStyle.Bold);
-            AddControl(output, 25, 285, 453, 53);
-            output.ForeColor = Accent;
-            status.ForeColor = Muted;
-            status.SetBounds(25, 344, 453, 24);
+            AddTextField(output, 25, 297, 453, 58);
+            output.ForeColor = Theme.Accent;
+            status.ForeColor = Theme.Muted;
+            status.SetBounds(25, 360, 453, 23);
             Controls.Add(status);
 
             for (int i = 0; i < Roles.Length; i++)
             {
-                var card = new RoleCard(Roles[i], i);
-                card.SetBounds(25 + i * 92, 372, 85, 76);
+                var card = new RoleCard(Roles[i]);
+                card.SetBounds(25 + i * 92, 384, 85, 96);
                 Controls.Add(card);
                 roleCards[i] = card;
             }
@@ -218,8 +213,12 @@ namespace FrackSpellTimers
         {
             Command command;
             if (Command.TryParse(manual.Text, out command))
-                Report(command, clock.Elapsed, (int)haste.Value, (Teleport)teleport.SelectedIndex, (int)level.Value);
-            else status.Text = "Escribí un tiempo válido y un rol, por ejemplo 13:22 jungla.";
+                Report(command, clock.Elapsed, haste.Value, (Teleport)teleport.SelectedIndex, level.Value);
+            else
+            {
+                Feedback.Click();
+                status.Text = "Escribí un tiempo válido y un rol, por ejemplo 13:22 jungla.";
+            }
         }
 
         private void Report(Command command, TimeSpan reportedAt, int selectedHaste, Teleport selectedTeleport, int selectedLevel)
@@ -266,6 +265,7 @@ namespace FrackSpellTimers
             RefreshRoleCards(clock.Elapsed);
             clipboardPending = !clipboard.Write(Handle, "", onlyIfOwned: true);
             status.Text = "Lista limpia.";
+            Feedback.Clear();
             UpdateExpirationTimer();
         }
 
@@ -281,6 +281,7 @@ namespace FrackSpellTimers
 
         private void ToggleHotkeyCapture()
         {
+            Feedback.Click();
             if (hotkeyCapture != null)
             {
                 EndHotkeyCapture();
@@ -308,6 +309,7 @@ namespace FrackSpellTimers
         {
             hotkey = selected;
             EndHotkeyCapture();
+            Feedback.Change();
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
@@ -365,15 +367,38 @@ namespace FrackSpellTimers
 
         private void AddControl(Control control, int x, int y, int width, int height)
         {
-            control.BackColor = PanelColor;
-            control.ForeColor = Ink;
+            control.BackColor = Theme.Field;
+            control.ForeColor = Theme.Ink;
             control.SetBounds(x, y, width, height);
-            ComboBox combo = control as ComboBox;
-            if (combo != null) combo.DropDownStyle = ComboBoxStyle.DropDownList;
             Button button = control as Button;
-            if (button != null) button.FlatStyle = FlatStyle.Flat;
+            if (button != null) Theme.StyleButton(button);
             Controls.Add(control);
         }
 
+        private void AddTextField(TextBox text, int x, int y, int width, int height)
+        {
+            var field = new Panel { BackColor = Theme.Field };
+            field.SetBounds(x, y, width, height);
+            Controls.Add(field);
+            text.BackColor = Theme.Field;
+            text.ForeColor = Theme.Ink;
+            text.BorderStyle = BorderStyle.None;
+            field.Controls.Add(text);
+            field.Resize += (sender, args) => PlaceTextField(field, text);
+            PlaceTextField(field, text);
+            field.Paint += (sender, args) =>
+            {
+                using (var border = new Pen(text.Focused ? Theme.Accent : Theme.Line))
+                    args.Graphics.DrawRectangle(border, 0, 0, field.Width - 1, field.Height - 1);
+            };
+            text.GotFocus += (sender, args) => field.Invalidate();
+            text.LostFocus += (sender, args) => field.Invalidate();
+        }
+
+        private static void PlaceTextField(Panel field, TextBox text)
+        {
+            int top = text.Multiline ? 7 : Math.Max(0, (field.Height - text.PreferredHeight) / 2);
+            text.SetBounds(10, top, Math.Max(0, field.Width - 20), Math.Max(0, field.Height - top * 2));
+        }
     }
 }
