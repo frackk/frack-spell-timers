@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace FrackSpellTimers
@@ -49,6 +50,9 @@ namespace FrackSpellTimers
 
                     CheckActiveTimings();
                     log.WriteLine("OK: acumulación, vencimientos individuales, reemplazos y reinicio de lista.");
+
+                    CheckMatchClock();
+                    log.WriteLine("OK: reloj manual, muestra del reloj de LoL y aviso registrado 40 s después.");
 
                     CheckHotkeys();
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
@@ -116,41 +120,73 @@ namespace FrackSpellTimers
             Track(timings, "15:29 AD carry", 127);
             Equal(timings.Text, "18:22jg, 20:27supp, 20:29adc");
             string spell;
+            Equal(timings.Countdown("jg", null, out spell), "?");
             Equal(timings.Countdown("top", TimeSpan.FromSeconds(127), out spell), "—");
             Equal(spell, "");
-            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(299.5), out spell), "00:01");
+            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(1101.5), out spell), "00:01");
             Equal(spell, "flash");
-            timings.Expire(TimeSpan.FromSeconds(299.999));
+            timings.Expire(TimeSpan.FromSeconds(1101.999));
             Equal(timings.Text, "18:22jg, 20:27supp, 20:29adc");
-            timings.Expire(TimeSpan.FromSeconds(300));
+            timings.Expire(TimeSpan.FromSeconds(1102));
             Equal(timings.Text, "20:27supp, 20:29adc");
-            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(300), out spell), "—");
-            Equal(timings.Countdown("adc", TimeSpan.FromSeconds(300), out spell), "02:07");
-            timings.Expire(TimeSpan.FromSeconds(425));
+            Equal(timings.Countdown("jg", TimeSpan.FromSeconds(1102), out spell), "—");
+            Equal(timings.Countdown("adc", TimeSpan.FromSeconds(1102), out spell), "02:07");
+            timings.Expire(TimeSpan.FromSeconds(1227));
             Equal(timings.Text, "20:29adc");
-            timings.Expire(TimeSpan.FromSeconds(427));
+            timings.Expire(TimeSpan.FromSeconds(1229));
             Equal(timings.Text, "");
 
             Track(timings, "25:12 top tp", 450);
             Track(timings, "25:16 top", 454);
             Track(timings, "25:18 top destello", 456);
-            Track(timings, "25:17 top destello", 455);
+            Track(timings, "25:17 top destello", 460);
             Equal(timings.Text, "28:42-31:42top tp, 30:18top");
-            Equal(timings.Countdown("top", TimeSpan.FromSeconds(500), out spell), "04:16");
+            Equal(timings.Countdown("top", TimeSpan.FromSeconds(1562), out spell), "04:16");
             Equal(spell, "flash");
-            timings.Expire(TimeSpan.FromSeconds(755));
+            timings.Expire(TimeSpan.FromSeconds(1817));
             Equal(timings.Text, "28:42-31:42top tp, 30:18top");
-            timings.Expire(TimeSpan.FromSeconds(756));
+            timings.Expire(TimeSpan.FromSeconds(1818));
             Equal(timings.Text, "28:42-31:42top tp");
-            Equal(timings.Countdown("top", TimeSpan.FromSeconds(756), out spell), "01:24");
+            Equal(timings.Countdown("top", TimeSpan.FromSeconds(1818), out spell), "01:24");
             Equal(spell, "tp");
-            timings.Expire(TimeSpan.FromSeconds(840));
+            timings.Expire(TimeSpan.FromSeconds(1902));
             Equal(timings.Text, "");
 
             Track(timings, "08:00 top barrera", 880);
             timings.Clear();
             Equal(timings.Text, "");
             if (timings.Count != 0) throw new InvalidOperationException("La lista no se reinició.");
+        }
+
+        private static void CheckMatchClock()
+        {
+            var clock = new MatchClock();
+            var timings = new ActiveTimings();
+            TimeSpan anchor;
+            if (!MatchClock.TryParse("14:02", out anchor) || anchor.TotalSeconds != 842)
+                throw new InvalidOperationException("No se pudo leer el reloj manual.");
+            TimeSpan unused;
+            if (MatchClock.TryParse("14:60", out unused)) throw new InvalidOperationException("Se aceptó un segundo inválido.");
+
+            var reportedAt = TimeSpan.FromSeconds(50);
+            clock.SetManual(anchor, reportedAt);
+            Track(timings, "13:22 jungla", reportedAt.TotalSeconds);
+            string spell;
+            Equal(timings.Text, "18:22jg");
+            Equal(timings.Countdown("jg", clock.Current(reportedAt), out spell), "04:20");
+            TimeSpan? atExpiry = clock.Current(reportedAt + TimeSpan.FromSeconds(260));
+            if (!atExpiry.HasValue || !timings.Expire(atExpiry.Value)) throw new InvalidOperationException("El Flash no venció en 18:22.");
+
+            TimeSpan? observed;
+            using (var data = new MemoryStream(Encoding.UTF8.GetBytes("{\"gameMode\":\"CLASSIC\",\"gameTime\":842.25,\"mapNumber\":11}")))
+                observed = LiveMatchClock.ReadTime(data);
+            if (observed != TimeSpan.FromSeconds(842.25)) throw new InvalidOperationException("No se leyó gameTime.");
+            if (clock.SetLive(observed.Value)) throw new InvalidOperationException("Se perdió la partida al pasar de manual a automático.");
+            if (clock.Current(reportedAt + TimeSpan.FromSeconds(3)) != observed)
+                throw new InvalidOperationException("El reloj automático avanzó sin recibir datos de LoL.");
+            if (!clock.SetLive(TimeSpan.FromSeconds(3))) throw new InvalidOperationException("No se detectó el reinicio del reloj.");
+            clock.Clear();
+            if (clock.Current(reportedAt).HasValue) throw new InvalidOperationException("El reloj conservó un tiempo anterior.");
         }
 
         private static void CheckHotkeys()

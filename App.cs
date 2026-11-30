@@ -33,10 +33,15 @@ namespace FrackSpellTimers
         private readonly ValueStepper level = new ValueStepper("nivel para TP", 18);
         private readonly TextBox manual = new TextBox();
         private readonly TextBox output = new TextBox();
+        private readonly TextBox matchInput = new TextBox();
         private readonly Label status = new Label();
+        private readonly Label clockStatus = new Label();
+        private readonly Button syncButton = new Button { Text = "Auto LoL" };
         private readonly Timer keyboard = new Timer { Interval = 15 };
         private readonly Timer expiration = new Timer { Interval = 250 };
+        private readonly Timer sync = new Timer { Interval = 1500 };
         private readonly Stopwatch clock = Stopwatch.StartNew();
+        private readonly MatchClock matchClock = new MatchClock();
         private readonly ActiveTimings timings = new ActiveTimings();
         private readonly TimingClipboard clipboard = new TimingClipboard();
         private readonly RoleCard[] roleCards = new RoleCard[Roles.Length];
@@ -47,12 +52,15 @@ namespace FrackSpellTimers
         private bool keyWasDown;
         private bool decoding;
         private bool clipboardPending;
+        private bool syncPending;
+        private bool liveConnected;
+        private int syncVersion;
         private int session;
 
         internal TimerWindow()
         {
             Text = "Frack’s Spell Timers";
-            ClientSize = new Size(504, 490);
+            ClientSize = new Size(504, 546);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -67,8 +75,28 @@ namespace FrackSpellTimers
             bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
             bindHotkey.Click += (sender, args) => ToggleHotkeyCapture();
 
-            AddLabel("Entrada manual", 25, 109, 440, 24, 10, Theme.Muted, FontStyle.Bold);
-            AddTextField(manual, 25, 137, 324, 32);
+            AddLabel("Reloj de partida", 25, 107, 142, 25, 10, Theme.Muted, FontStyle.Bold);
+            AddTextField(matchInput, 167, 102, 84, 32);
+            matchInput.Text = "00:00";
+            matchInput.AccessibleName = "Minuto y segundo de la partida";
+            matchInput.KeyDown += (sender, args) =>
+            {
+                if (args.KeyCode != Keys.Enter) return;
+                args.SuppressKeyPress = true;
+                SetManualClock();
+            };
+            var adjust = new Button { Text = "Ajustar" };
+            AddControl(adjust, 260, 102, 101, 32);
+            adjust.Click += (sender, args) => SetManualClock();
+            AddControl(syncButton, 370, 102, 108, 32);
+            syncButton.Click += (sender, args) => ToggleLiveClock();
+            clockStatus.ForeColor = Theme.Muted;
+            clockStatus.SetBounds(25, 139, 453, 23);
+            Controls.Add(clockStatus);
+            RefreshClockLabel(null);
+
+            AddLabel("Entrada manual", 25, 165, 440, 24, 10, Theme.Muted, FontStyle.Bold);
+            AddTextField(manual, 25, 193, 324, 32);
             manual.Text = "13:22 jungla";
             manual.KeyPress += (sender, args) => { if (!char.IsControl(args.KeyChar)) Feedback.Key(); };
             manual.KeyDown += (sender, args) =>
@@ -78,43 +106,47 @@ namespace FrackSpellTimers
                 CalculateManual();
             };
             var copy = new Button { Text = "Calcular y copiar" };
-            AddControl(copy, 359, 137, 119, 32);
+            AddControl(copy, 359, 193, 119, 32);
             Theme.StyleButton(copy, primary: true);
             copy.Click += (sender, args) => CalculateManual();
 
-            AddLabel("Aceleración", 25, 184, 110, 25, 10, Theme.Muted);
-            AddControl(haste, 139, 181, 90, 30);
-            AddLabel("Nivel para TP", 259, 184, 116, 25, 10, Theme.Muted);
-            AddControl(level, 388, 181, 90, 30);
+            AddLabel("Aceleración", 25, 240, 110, 25, 10, Theme.Muted);
+            AddControl(haste, 139, 237, 90, 30);
+            AddLabel("Nivel para TP", 259, 240, 116, 25, 10, Theme.Muted);
+            AddControl(level, 388, 237, 90, 30);
 
-            AddLabel("Teleport de top", 25, 224, 154, 26, 10, Theme.Muted);
-            AddControl(teleport, 139, 224, 339, 29);
+            AddLabel("Teleport de top", 25, 280, 154, 26, 10, Theme.Muted);
+            AddControl(teleport, 139, 280, 339, 29);
             teleport.AccessibleName = "Teleport de top";
-            AddLabel("Timings activos", 25, 263, 280, 25, 10, Theme.Muted, FontStyle.Bold);
+            AddLabel("Timings activos", 25, 319, 230, 25, 10, Theme.Muted, FontStyle.Bold);
+            var copyList = new Button { Text = "Copiar lista" };
+            AddControl(copyList, 262, 316, 101, 28);
+            copyList.Click += (sender, args) => { RefreshExpirations(); CopyList(); };
             var reset = new Button { Text = "Limpiar lista" };
-            AddControl(reset, 372, 260, 106, 28);
+            AddControl(reset, 372, 316, 106, 28);
             reset.Click += (sender, args) => ClearTimings();
             output.ReadOnly = true;
             output.TabStop = false;
             output.Multiline = true;
             output.AccessibleName = "Timings activos";
             output.Font = new Font("Consolas", 15, FontStyle.Bold);
-            AddTextField(output, 25, 297, 453, 58);
+            AddTextField(output, 25, 353, 453, 58);
             output.ForeColor = Theme.Accent;
             status.ForeColor = Theme.Muted;
-            status.SetBounds(25, 360, 453, 23);
+            status.SetBounds(25, 416, 453, 23);
             Controls.Add(status);
 
             for (int i = 0; i < Roles.Length; i++)
             {
                 var card = new RoleCard(Roles[i]);
-                card.SetBounds(25 + i * 92, 384, 85, 96);
+                card.SetBounds(25 + i * 92, 440, 85, 96);
                 Controls.Add(card);
                 roleCards[i] = card;
             }
 
             keyboard.Tick += CheckKey;
             expiration.Tick += (sender, args) => RefreshExpirations();
+            sync.Tick += ReadLiveClock;
             Shown += LoadVoice;
         }
 
@@ -224,24 +256,41 @@ namespace FrackSpellTimers
         private void Report(Command command, TimeSpan reportedAt, int selectedHaste, Teleport selectedTeleport, int selectedLevel)
         {
             ReadyTime ready = Cooldowns.Calculate(command, selectedHaste, selectedTeleport, selectedLevel);
-            timings.Expire(clock.Elapsed);
+            RefreshExpirations();
+            TimeSpan? now = matchClock.Current(clock.Elapsed);
+            if (now.HasValue && now.Value.TotalSeconds >= ready.Latest)
+            {
+                status.Text = "Ese hechizo ya está disponible según el reloj.";
+                return;
+            }
             timings.Report(command, ready, reportedAt);
             output.Text = timings.Text;
+            CopyList();
+            RefreshRoleCards(now);
+        }
+
+        private void CopyList()
+        {
+            if (output.TextLength == 0)
+            {
+                Feedback.Click();
+                status.Text = "La lista está vacía.";
+                return;
+            }
             bool copied = clipboard.Write(Handle, output.Text, onlyIfOwned: false);
             if (copied)
             {
                 clipboardPending = false;
                 Feedback.Copied();
             }
-            status.Text = copied ? "Lista copiada." : "Portapapeles ocupado. Volvé a dictar o a enviar la entrada.";
-            RefreshRoleCards(clock.Elapsed);
+            status.Text = copied ? "Lista copiada." : "Portapapeles ocupado. Probá con Copiar lista.";
             UpdateExpirationTimer();
         }
 
         private void RefreshExpirations()
         {
-            TimeSpan now = clock.Elapsed;
-            if (timings.Expire(now))
+            TimeSpan? now = matchClock.Current(clock.Elapsed);
+            if (now.HasValue && timings.Expire(now.Value))
             {
                 output.Text = timings.Text;
                 clipboardPending = true;
@@ -249,10 +298,11 @@ namespace FrackSpellTimers
             if (clipboardPending)
                 clipboardPending = !clipboard.Write(Handle, output.Text, onlyIfOwned: true);
             if (WindowState != FormWindowState.Minimized) RefreshRoleCards(now);
+            RefreshClockLabel(now);
             UpdateExpirationTimer();
         }
 
-        private void ClearTimings()
+        private void ClearTimings(bool notify = true)
         {
             session++;
             if (recording != null)
@@ -262,21 +312,84 @@ namespace FrackSpellTimers
             }
             timings.Clear();
             output.Clear();
-            RefreshRoleCards(clock.Elapsed);
+            RefreshRoleCards(matchClock.Current(clock.Elapsed));
             clipboardPending = !clipboard.Write(Handle, "", onlyIfOwned: true);
-            status.Text = "Lista limpia.";
-            Feedback.Clear();
+            if (notify)
+            {
+                status.Text = "Lista limpia.";
+                Feedback.Clear();
+            }
             UpdateExpirationTimer();
         }
 
         private void UpdateExpirationTimer()
         {
-            expiration.Enabled = timings.Count > 0 || clipboardPending;
+            expiration.Enabled = matchClock.IsManual || clipboardPending;
         }
 
-        private void RefreshRoleCards(TimeSpan now)
+        private void RefreshRoleCards(TimeSpan? now)
         {
             foreach (RoleCard card in roleCards) card.Update(timings, now);
+        }
+
+        private void SetManualClock()
+        {
+            TimeSpan at;
+            if (!MatchClock.TryParse(matchInput.Text, out at))
+            {
+                clockStatus.Text = "Ingresá el tiempo de la partida, por ejemplo 14:02.";
+                return;
+            }
+            SetAutoSync(false);
+            matchClock.SetManual(at, clock.Elapsed);
+            Feedback.Change();
+            RefreshExpirations();
+        }
+
+        private void ToggleLiveClock()
+        {
+            bool enable = !sync.Enabled;
+            matchClock.Clear();
+            SetAutoSync(enable);
+            Feedback.Click();
+            RefreshExpirations();
+            if (enable) ReadLiveClock(this, EventArgs.Empty);
+        }
+
+        private void SetAutoSync(bool enable)
+        {
+            syncVersion++;
+            liveConnected = false;
+            sync.Enabled = enable;
+            Theme.StyleButton(syncButton, primary: enable);
+        }
+
+        private async void ReadLiveClock(object sender, EventArgs args)
+        {
+            if (syncPending) return;
+            syncPending = true;
+            int version = syncVersion;
+            try
+            {
+                TimeSpan? observed = await Task.Run(() => LiveMatchClock.Read());
+                if (IsDisposed || version != syncVersion) return;
+                liveConnected = observed.HasValue;
+                if (observed.HasValue && matchClock.SetLive(observed.Value)) ClearTimings(notify: false);
+                RefreshExpirations();
+            }
+            finally { syncPending = false; }
+        }
+
+        private void RefreshClockLabel(TimeSpan? now)
+        {
+            string message;
+            if (now.HasValue)
+            {
+                string time = MatchClock.Format((int)now.Value.TotalSeconds);
+                message = time + (matchClock.IsManual ? "  ·  Manual" : liveConnected ? "  ·  Sincronizado con LoL" : "  ·  Sin conexión, reloj detenido");
+            }
+            else message = sync.Enabled ? "Esperando una partida de LoL…" : "Ajustá el reloj o activá Auto LoL.";
+            if (clockStatus.Text != message) clockStatus.Text = message;
         }
 
         private void ToggleHotkeyCapture()
@@ -343,7 +456,7 @@ namespace FrackSpellTimers
         {
             base.OnResize(e);
             if (roleCards != null && roleCards[Roles.Length - 1] != null && WindowState != FormWindowState.Minimized)
-                RefreshRoleCards(clock.Elapsed);
+                RefreshRoleCards(matchClock.Current(clock.Elapsed));
         }
 
         protected override void Dispose(bool disposing)
@@ -352,6 +465,7 @@ namespace FrackSpellTimers
             {
                 keyboard.Dispose();
                 expiration.Dispose();
+                sync.Dispose();
                 if (recording != null) recording.Dispose();
                 if (voice != null && !decoding) voice.Dispose();
             }

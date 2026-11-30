@@ -36,7 +36,7 @@ namespace FrackSpellTimers
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        internal void Update(ActiveTimings timings, TimeSpan now)
+        internal void Update(ActiveTimings timings, TimeSpan? now)
         {
             string nextSpell;
             string nextTime = timings.Countdown(Text, now, out nextSpell);

@@ -14,7 +14,16 @@ Para ADC sirven «a de ce» y «ad carry». Para support sirven «sup» y «supp
 
 Flash es el hechizo predeterminado. Para otro, decilo al final. Por ejemplo, `15:27 support ignite` produce `18:27supp ignite` con aceleración 0. La aceleración se configura antes de cargar el timing. Teleport puede devolver un rango según la variante y el nivel. En ese caso se conserva hasta el último segundo del rango.
 
-Cada timing vence según el tiempo transcurrido desde que soltaste la tecla o confirmaste la entrada escrita. Una nueva entrada para el mismo rol y hechizo reemplaza la anterior. Si copiaste otra cosa, el portapapeles conserva lo que copiaste y la lista sigue actualizándose en la ventana. **Limpiar lista** deja todo listo para otra partida.
+## Reloj de partida
+
+- **Manual.** Escribí el tiempo que ves en la partida, por ejemplo `14:02`, y tocá **Ajustar**. Podés corregirlo en cualquier momento.
+- **Auto LoL.** Activalo mientras jugás. El reloj lee el campo `gameTime` de la API local de Riot. Si pierde la conexión, conserva la última muestra hasta recuperar el enlace.
+
+Los timings vencen según ese reloj. Si el jungla gastó Flash a `13:22` y lo anotás a `14:02`, la lista copia `18:22jg` y la tarjeta muestra `04:20`. Sin una referencia de reloj, `?` indica que falta sincronizar la cuenta regresiva.
+
+Una entrada para el mismo rol y hechizo reemplaza la anterior si corresponde a un uso igual o posterior. **Limpiar lista** borra los timings. Si copiaste otra cosa, se respeta ese contenido. Con **Copiar lista** podés volver a copiar los timings activos.
+
+El portapapeles es el de Windows. Para comprobar la copia, pegá en el Bloc de notas. El chat dentro de la partida de League usa un portapapeles interno y puede rechazar ese texto. La utilidad muestra los timings para poder escribirlos a mano.
 
 La aplicación usa el micrófono predeterminado y el reconocimiento local de Windows en español. Si Windows no encuentra el reconocedor, revisá el paquete de voz en **Configuración → Hora e idioma → Idioma y región**. La entrada escrita sigue disponible.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5 · 2026-11-30
+
+- Los tiempos restantes se calculan con el reloj de partida. Anotar un hechizo tarde ya no le suma segundos al cooldown.
+- Se puede ajustar el reloj manualmente o leer `gameTime` con **Auto LoL**. Sin un reloj sincronizado, la tarjeta muestra `?` y la lista conserva la hora de disponibilidad.
+- **Copiar lista** vuelve a copiar los timings activos al portapapeles de Windows.
+
 ## v0.4 · 2026-11-30
 
 - Se agregaron sonidos cortos para botones, teclas, cambios de valor, inicio de grabación y copia.

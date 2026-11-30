@@ -8,7 +8,7 @@ $null = New-Item -ItemType Directory -Path $bin -Force
 $executable = Join-Path $bin 'FrackSpellTimers.exe'
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Select-Object -ExpandProperty FullName
 
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$executable" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/reference:$($speech.FullName)" $sources
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$executable" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Runtime.Serialization.dll "/reference:$($speech.FullName)" $sources
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar Frack''s Spell Timers.' }
 
 $media = Join-Path $PSScriptRoot 'Media'
