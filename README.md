@@ -1,0 +1,35 @@
+# Frack’s Spell Timers
+
+Calculadora de cooldowns para League of Legends. Dictás el minuto en el que viste un hechizo, el rol y, si corresponde, el nombre del hechizo. La lista de timings activos queda en el portapapeles.
+
+## Uso
+
+1. Abrí `FrackSpellTimers.exe` en Windows de 64 bits.
+2. Mantené **F8**, decí «trece veintidós jungla» y soltá. Queda `18:22jg`.
+3. Después decí «quince veintisiete support». Queda `18:22jg, 20:27supp`.
+
+Se puede cambiar la tecla de F6 a F12. Si preferís escribir, poné `13:22 jungla` y presioná Enter. Para ADC sirven «a de ce» y «ad carry». Para support sirven «sup» y «support». Las salidas son `top`, `jg`, `mid`, `adc` y `supp`.
+
+Flash es el hechizo predeterminado. Para otro, decilo al final. Por ejemplo, `15:27 support ignite` produce `18:27supp ignite` con aceleración 0. La aceleración se configura antes de cargar el timing. Teleport puede devolver un rango según la variante y el nivel. En ese caso se conserva hasta el último segundo del rango.
+
+Cada timing vence según el tiempo transcurrido desde que soltaste la tecla o confirmaste la entrada escrita. Una nueva entrada para el mismo rol y hechizo reemplaza la anterior. Si copiaste otra cosa, el portapapeles conserva lo que copiaste y la lista sigue actualizándose en la ventana. **Limpiar lista** deja todo listo para otra partida.
+
+La aplicación usa el micrófono predeterminado y el reconocimiento local de Windows en español. Si Windows no encuentra el reconocedor, revisá el paquete de voz en **Configuración → Hora e idioma → Idioma y región**. La entrada escrita sigue disponible.
+
+## Compilar
+
+Desde PowerShell en la carpeta del código:
+
+```powershell
+.\Build.ps1 -Check
+```
+
+El ejecutable queda en `bin/FrackSpellTimers.exe`. La opción `-Check` verifica los cooldowns, los vencimientos y la gramática de voz.
+
+El historial de cambios está en [CHANGELOG.md](CHANGELOG.md).
+
+## Referencias
+
+- [Cooldown base de Flash](https://wiki.leagueoflegends.com/en-us/Flash)
+- [Variantes de Teleport](https://wiki.leagueoflegends.com/en-us/Teleport)
+- [Cambios al Teleport de top en el parche 26.19](https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-19-notes/)

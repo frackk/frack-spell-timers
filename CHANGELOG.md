@@ -1,0 +1,13 @@
+# Changelog
+
+## v0.2 · 2026-11-30
+
+- El portapapeles copia una sola línea con todos los timings activos, por ejemplo `18:22jg, 20:27supp`. Flash queda implícito.
+- Cada entrada se borra al terminar su cooldown. Si se vuelve a cargar el mismo rol y hechizo, se actualiza el timing anterior.
+- Si copiaste otra cosa, los vencimientos se reflejan solo en la ventana. El botón **Limpiar lista** reinicia los timings entre partidas.
+- Se agregaron «AD carry», «ADC», «sup» y «support» como entradas. Support se abrevia `supp`.
+
+## v0.1 · 2026-11-30
+
+- Primera versión para Windows con dictado en español al mantener una tecla y entrada por teclado.
+- Cálculo de Flash y otros hechizos con aceleración configurable. Teleport muestra un rango cuando faltan datos para calcular su cooldown exacto.
