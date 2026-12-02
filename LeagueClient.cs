@@ -16,12 +16,16 @@ namespace FrackSpellTimers
         internal readonly TimeSpan? Time;
         internal readonly LeaguePhase Phase;
         internal readonly bool TlsFailed;
+        internal readonly bool LineupChecked;
+        internal readonly ChampionLineup Lineup;
 
-        internal MatchObservation(TimeSpan? time, LeaguePhase phase, bool tlsFailed)
+        internal MatchObservation(TimeSpan? time, LeaguePhase phase, bool tlsFailed, bool lineupChecked = false, ChampionLineup lineup = null)
         {
             Time = time;
             Phase = phase;
             TlsFailed = tlsFailed;
+            LineupChecked = lineupChecked;
+            Lineup = lineup;
         }
     }
 
@@ -29,29 +33,37 @@ namespace FrackSpellTimers
     {
         internal static LeaguePhase ReadPhase()
         {
-            foreach (string root in InstallRoots())
-            {
-                int port;
-                string password;
-                if (!TryReadConnection(root, out port, out password)) continue;
-                var request = LiveMatchClock.LocalRequest("https://127.0.0.1:" + port + "/lol-gameflow/v1/gameflow-phase");
-                request.Headers[HttpRequestHeader.Authorization] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("riot:" + password));
-                try
-                {
-                    using (var response = request.GetResponse())
-                    using (var stream = response.GetResponseStream())
-                        return PhaseOf((string)new DataContractJsonSerializer(typeof(string)).ReadObject(stream));
-                }
-                catch (WebException error) { if (error.Response != null) error.Response.Dispose(); }
-                catch (IOException) { }
-                catch (SerializationException) { }
-            }
+            string value = ReadClient("/lol-gameflow/v1/gameflow-phase",
+                stream => (string)new DataContractJsonSerializer(typeof(string)).ReadObject(stream));
+            if (value != null) return PhaseOf(value);
             foreach (Process game in Process.GetProcessesByName("League of Legends"))
             {
                 game.Dispose();
                 return LeaguePhase.Loading;
             }
             return LeaguePhase.Unknown;
+        }
+
+        internal static T ReadClient<T>(string path, Func<Stream, T> read) where T : class
+        {
+            foreach (string root in InstallRoots())
+            {
+                int port;
+                string password;
+                if (!TryReadConnection(root, out port, out password)) continue;
+                var request = LiveMatchClock.LocalRequest("https://127.0.0.1:" + port + path);
+                request.Headers[HttpRequestHeader.Authorization] = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("riot:" + password));
+                try
+                {
+                    using (var response = request.GetResponse())
+                    using (var stream = response.GetResponseStream())
+                        return read(stream);
+                }
+                catch (WebException error) { if (error.Response != null) error.Response.Dispose(); }
+                catch (IOException) { }
+                catch (SerializationException) { }
+            }
+            return null;
         }
 
         internal static LeaguePhase PhaseOf(string value)

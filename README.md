@@ -12,12 +12,16 @@ Para cambiar la tecla, hacé clic en **Cambiar** y presioná la que quieras usar
 
 Para ADC sirven «a de ce» y «ad carry». Para support sirven «sup» y «support». Las salidas son `top`, `jg`, `mid`, `adc` y `supp`. La cuenta regresiva de cada rol muestra el próximo hechizo que vence. El guion indica que no hay un timing registrado para ese rol.
 
+Podés dictar el tiempo primero o al final. «Minuto tres once jungla» y «jungla tres once» se interpretan como `03:11jg` antes de sumar el cooldown.
+
 Flash es el hechizo predeterminado. Para otro, decilo al final. Por ejemplo, `15:27 support ignite` produce `18:27supp ignite` con aceleración 0. La aceleración se configura antes de cargar el timing. Teleport puede devolver un rango según la variante y el nivel. En ese caso se conserva hasta el último segundo del rango.
 
 ## Reloj de partida
 
 - **Manual.** Escribí el tiempo que ves en la partida, por ejemplo `14:02`, y tocá **Ajustar**. Podés corregirlo en cualquier momento.
 - **Auto LoL.** Se activa al abrir el programa. La aplicación consulta la fase del cliente local cuando el juego todavía no ofrece el reloj. En partida toma `gameTime` de la API local de Riot. Si pierde la conexión, conserva la última muestra hasta recuperar el enlace.
+
+Cuando Auto LoL encuentra el equipo rival y sus posiciones en la API local, aparece un retrato en cada tarjeta de rol confirmada. Podés decir «quince veinte Caitlyn» o «Caitlyn quince veinte». Si Caitlyn está en ADC, ambas frases dan `20:20adc` con aceleración 0. En modos sin posiciones asignadas, podés seguir usando los roles. Los retratos se obtienen del cliente o de [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon) y se guardan localmente.
 
 Los timings vencen según ese reloj. Si el jungla gastó Flash a `13:22` y lo anotás a `14:02`, la lista copia `18:22jg` y la tarjeta muestra `04:20`. Sin una referencia de reloj, `?` indica que falta sincronizar la cuenta regresiva.
 

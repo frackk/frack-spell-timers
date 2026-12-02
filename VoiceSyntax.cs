@@ -16,7 +16,7 @@ namespace FrackSpellTimers
             "veintisiete", "veintiocho", "veintinueve"
         };
         private static readonly string[] Tens = { "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa" };
-        internal static readonly string[] Separators = { "con", "y", "minuto", "minutos", "dos puntos" };
+        internal static readonly string[] Separators = { "minuto con", "minutos con", "con", "y", "minuto", "minutos", "dos puntos" };
         private static readonly Dictionary<string, int> Cardinals = Enumerable.Range(0, 100).ToDictionary(n => Command.Normalize(Cardinal(n)));
 
         internal static string[] NumberForms(int limit)
@@ -33,56 +33,109 @@ namespace FrackSpellTimers
 
         internal static bool TryParse(string input, out Command command)
         {
+            return TryParse(input, null, out command);
+        }
+
+        internal static bool TryParse(string input, ChampionLineup lineup, out Command command)
+        {
             command = null;
             if (string.IsNullOrWhiteSpace(input)) return false;
             string text = Command.Normalize(input.Trim().TrimEnd('.', ',', '!', '?'));
-            text = Regex.Replace(text, @"^minutos?\s+", "");
-            if (Command.TryParse(text, out command)) return true;
-
-            var packed = Regex.Match(text, @"^([0-9]{1,2})([0-5][0-9])\s+(.+)$");
-            if (packed.Success && Command.TryParse(packed.Groups[1].Value + ":" + packed.Groups[2].Value + " " + packed.Groups[3].Value, out command))
-                return true;
-
-            var words = Regex.Replace(text, @"\s*:\s*", " con ").Split(' ');
-            for (int startRole = 1; startRole < words.Length; startRole++)
+            if (TryOrder(text, lineup, true, out command)) return true;
+            for (int split = text.LastIndexOf(' '); split > 0; split = text.LastIndexOf(' ', split - 1))
             {
-                Command role;
-                if (!Command.TryParse("0 " + string.Join(" ", words, startRole, words.Length - startRole), out role)) continue;
-                int minute, second;
-                if (!TryTime(string.Join(" ", words, 0, startRole), out minute, out second)) continue;
-                command = new Command(minute, second, role.Role, role.Spell);
+                string spell = Command.FindSpell(text.Substring(split + 1));
+                if (spell == null || !TryOrder(text.Substring(0, split), lineup, false, out command)) continue;
+                command = new Command(command.Minute, command.Second, command.Role, spell);
                 return true;
             }
+            command = null;
             return false;
+        }
+
+        private static bool TryOrder(string text, ChampionLineup lineup, bool allowAttachedSpell, out Command command)
+        {
+            for (int split = text.IndexOf(' '); split >= 0; split = text.IndexOf(' ', split + 1))
+            {
+                string first = text.Substring(0, split);
+                string last = text.Substring(split + 1);
+                if (TryParts(first, last, lineup, allowAttachedSpell, out command) ||
+                    TryParts(last, first, lineup, allowAttachedSpell, out command)) return true;
+            }
+            command = null;
+            return false;
+        }
+
+        private static bool TryParts(string time, string target, ChampionLineup lineup, bool allowAttachedSpell, out Command command)
+        {
+            command = null;
+            string role = FindRole(target, lineup);
+            string spell = "flash";
+            if (role == null && allowAttachedSpell)
+            {
+                for (int split = target.LastIndexOf(' '); split > 0; split = target.LastIndexOf(' ', split - 1))
+                {
+                    spell = Command.FindSpell(target.Substring(split + 1));
+                    if (spell != null && (role = FindRole(target.Substring(0, split), lineup)) != null) break;
+                }
+            }
+            int minute, second;
+            if (role == null || !TryTime(time, out minute, out second)) return false;
+            command = new Command(minute, second, role, spell);
+            return true;
+        }
+
+        private static string FindRole(string target, ChampionLineup lineup)
+        {
+            return Command.FindRole(target) ?? (lineup == null ? null : lineup.FindRole(target));
         }
 
         private static bool TryTime(string text, out int minute, out int second)
         {
+            text = Regex.Replace(text, @"^minutos?\s+", "");
             text = Regex.Replace(text, @"\s+segundos?$", "");
             second = 0;
             if (TryNumber(Regex.Replace(text, @"\s+minutos?$", ""), 100, false, out minute)) return true;
 
+            var packed = Regex.Match(text, @"^([0-9]{1,2})([0-5][0-9])$");
+            if (packed.Success)
+            {
+                minute = int.Parse(packed.Groups[1].Value, CultureInfo.InvariantCulture);
+                second = int.Parse(packed.Groups[2].Value, CultureInfo.InvariantCulture);
+                return true;
+            }
+            text = Regex.Replace(text, @"\s*:\s*", " dos puntos ");
+
             string[] parts = text.Split(' ');
             for (int split = parts.Length - 1; split > 0; split--)
-            {
-                string first = string.Join(" ", parts, 0, split);
-                string last = string.Join(" ", parts, split, parts.Length - split);
-                if (!TryNumber(first, 100, true, out minute)) continue;
-                foreach (string separator in Separators)
-                    if (last.StartsWith(separator + " ", StringComparison.Ordinal))
-                    {
-                        last = last.Substring(separator.Length + 1);
-                        break;
-                    }
-                if (TryNumber(last, 60, true, out second)) return true;
-            }
+                if (TrySplit(parts, split, false, out minute, out second)) return true;
+            for (int split = parts.Length - 1; split > 0; split--)
+                if (TrySplit(parts, split, true, out minute, out second)) return true;
             return false;
+        }
+
+        private static bool TrySplit(string[] parts, int split, bool allowPair, out int minute, out int second)
+        {
+            second = 0;
+            string first = string.Join(" ", parts, 0, split);
+            if (!TryNumber(first, 100, allowPair, out minute)) return false;
+            string last = string.Join(" ", parts, split, parts.Length - split);
+            foreach (string separator in Separators)
+            {
+                if (!last.StartsWith(separator + " ", StringComparison.Ordinal)) continue;
+                last = last.Substring(separator.Length + 1);
+                break;
+            }
+            return TryNumber(last, 60, true, out second);
         }
 
         private static bool TryNumber(string text, int limit, bool allowPair, out int number)
         {
             if (Cardinals.TryGetValue(text == "un" ? "uno" : text, out number) ||
-                int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number)) return number < limit;
+                (text.Length <= 2 && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number)))
+                return number < limit;
+
+            number = 0;
             if (!allowPair) return false;
 
             string[] digits = text.Split(' ');

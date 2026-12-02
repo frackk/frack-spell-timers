@@ -11,7 +11,10 @@ namespace FrackSpellTimers
     internal sealed class Voice : IDisposable
     {
         private readonly SpeechRecognitionEngine engine;
-        private readonly Grammar timingGrammar;
+        private readonly CultureInfo culture;
+        private readonly Grammar roleGrammar;
+        private Grammar championGrammar;
+        private string grammarLineup;
         private DictationGrammar dictation;
         private bool triedDictation;
 
@@ -26,6 +29,7 @@ namespace FrackSpellTimers
                 throw new InvalidOperationException("Windows no detecta un reconocedor de voz en español.");
 
             engine = new SpeechRecognitionEngine(recognizer);
+            culture = recognizer.Culture;
             try
             {
                 engine.InitialSilenceTimeout = TimeSpan.FromSeconds(2);
@@ -33,8 +37,8 @@ namespace FrackSpellTimers
                 engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(220);
                 engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(420);
                 engine.MaxAlternates = 4;
-                timingGrammar = CreateGrammar(recognizer.Culture);
-                engine.LoadGrammar(timingGrammar);
+                roleGrammar = CreateGrammar(culture);
+                engine.LoadGrammar(roleGrammar);
             }
             catch
             {
@@ -43,24 +47,52 @@ namespace FrackSpellTimers
             }
         }
 
-        internal Command Recognize(byte[] audio)
+        internal Command Recognize(byte[] audio, ChampionLineup lineup)
         {
             LastHeard = null;
-            Command command = RecognizeAudio(audio, 0.43f);
-            if (command != null || !TryLoadDictation()) return command;
+            Grammar grammar = UseLineup(lineup);
+            bool uncertain;
+            Command command = RecognizeAudio(audio, lineup, 0.50f, out uncertain);
+            if (command != null || uncertain || !TryLoadDictation()) return command;
 
-            timingGrammar.Enabled = false;
+            grammar.Enabled = false;
             dictation.Enabled = true;
-            try { return RecognizeAudio(audio, 0.48f); }
+            try { return RecognizeAudio(audio, lineup, 0.55f, out uncertain); }
             finally
             {
                 dictation.Enabled = false;
-                timingGrammar.Enabled = true;
+                grammar.Enabled = true;
             }
         }
 
-        private Command RecognizeAudio(byte[] audio, float confidence)
+        private Grammar UseLineup(ChampionLineup lineup)
         {
+            string signature = lineup == null ? "" : lineup.Signature;
+            if (signature == grammarLineup) return championGrammar ?? roleGrammar;
+            if (championGrammar != null)
+            {
+                engine.UnloadGrammar(championGrammar);
+                championGrammar = null;
+            }
+            roleGrammar.Enabled = true;
+            grammarLineup = signature;
+            if (signature.Length == 0) return roleGrammar;
+            try
+            {
+                var grammar = CreateGrammar(culture, lineup);
+                engine.LoadGrammar(grammar);
+                championGrammar = grammar;
+                roleGrammar.Enabled = false;
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            catch (COMException) { }
+            return championGrammar ?? roleGrammar;
+        }
+
+        private Command RecognizeAudio(byte[] audio, ChampionLineup lineup, float confidence, out bool uncertain)
+        {
+            uncertain = false;
             using (var stream = new MemoryStream(audio, false))
             {
                 var format = new SpeechAudioFormatInfo(Microphone.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono);
@@ -70,11 +102,27 @@ namespace FrackSpellTimers
                     RecognitionResult result = engine.Recognize();
                     if (result == null) return null;
                     LastHeard = result.Text;
-                    Command command;
-                    if (result.Confidence >= confidence && TryReadPhrase(result, out command)) return command;
-                    foreach (RecognizedPhrase alternative in result.Alternates)
-                        if (alternative.Confidence >= confidence && TryReadPhrase(alternative, out command)) return command;
-                    return null;
+                    Command best = null;
+                    float score = 0;
+                    foreach (var phrase in new[] { (RecognizedPhrase)result }.Concat(result.Alternates)
+                        .Where(phrase => phrase.Confidence >= confidence).OrderByDescending(phrase => phrase.Confidence))
+                    {
+                        Command command;
+                        if (!TryReadPhrase(phrase, lineup, out command)) continue;
+                        if (best == null)
+                        {
+                            best = command;
+                            score = phrase.Confidence;
+                            if (score >= 0.72f) break;
+                        }
+                        else if (score - phrase.Confidence < 0.06f &&
+                            (best.UsedAt != command.UsedAt || best.Role != command.Role || best.Spell != command.Spell))
+                        {
+                            uncertain = true;
+                            return null;
+                        }
+                    }
+                    return best;
                 }
                 finally
                 {
@@ -100,33 +148,44 @@ namespace FrackSpellTimers
             return dictation != null;
         }
 
-        internal Command Emulate(string text)
+        internal Command Emulate(string text, ChampionLineup lineup = null)
         {
+            UseLineup(lineup);
             var result = engine.EmulateRecognize(text);
             Command command;
-            return result != null && TryReadPhrase(result, out command) ? command : null;
+            return result != null && TryReadPhrase(result, lineup, out command) ? command : null;
         }
 
-        private static bool TryReadPhrase(RecognizedPhrase phrase, out Command command)
+        private static bool TryReadPhrase(RecognizedPhrase phrase, ChampionLineup lineup, out Command command)
         {
-            if (VoiceSyntax.TryParse(phrase.Text, out command)) return true;
-            return VoiceSyntax.TryParse(string.Join(" ", phrase.Words.Select(word => word.LexicalForm)), out command);
+            string spoken = string.Join(" ", phrase.Words.Select(word => word.LexicalForm));
+            return VoiceSyntax.TryParse(spoken, lineup, out command) || VoiceSyntax.TryParse(phrase.Text, lineup, out command);
         }
 
-        internal static Grammar CreateGrammar(CultureInfo culture)
+        internal static Grammar CreateGrammar(CultureInfo culture, ChampionLineup lineup = null)
         {
-            var phrase = new GrammarBuilder { Culture = culture };
-            phrase.Append(new GrammarBuilder("minuto") { Culture = culture }, 0, 1);
-            phrase.Append(new Choices(VoiceSyntax.NumberForms(100)));
+            var time = new GrammarBuilder { Culture = culture };
+            time.Append(new GrammarBuilder(new Choices("minuto", "minutos")) { Culture = culture }, 0, 1);
+            time.Append(new Choices(VoiceSyntax.NumberForms(100)));
             var seconds = new GrammarBuilder { Culture = culture };
             seconds.Append(new GrammarBuilder(new Choices(VoiceSyntax.Separators)) { Culture = culture }, 0, 1);
             seconds.Append(new Choices(VoiceSyntax.NumberForms(60)));
-            seconds.Append(new GrammarBuilder("segundos") { Culture = culture }, 0, 1);
-            phrase.Append(seconds, 0, 1);
-            phrase.Append(new Choices(Command.Roles.Values.SelectMany(names => names).ToArray()));
-            var spell = new GrammarBuilder(new Choices(Command.Spells.Values.SelectMany(names => names).ToArray())) { Culture = culture };
-            phrase.Append(spell, 0, 1);
-            return new Grammar(phrase);
+            seconds.Append(new GrammarBuilder(new Choices("segundo", "segundos")) { Culture = culture }, 0, 1);
+            time.Append(seconds, 0, 1);
+
+            var names = Command.Roles.Values.SelectMany(role => role);
+            if (lineup != null) names = names.Concat(lineup.Aliases);
+            var target = new GrammarBuilder(new Choices(names.Distinct().ToArray())) { Culture = culture };
+            var spell = new GrammarBuilder(new Choices(Command.Spells.Values.SelectMany(aliases => aliases).ToArray())) { Culture = culture };
+            var timeFirst = new GrammarBuilder { Culture = culture };
+            timeFirst.Append(time);
+            timeFirst.Append(target);
+            timeFirst.Append(spell, 0, 1);
+            var targetFirst = new GrammarBuilder { Culture = culture };
+            targetFirst.Append(target);
+            targetFirst.Append(time);
+            targetFirst.Append(spell, 0, 1);
+            return new Grammar(new GrammarBuilder(new Choices(timeFirst, targetFirst)) { Culture = culture });
         }
 
         public void Dispose() { engine.Dispose(); }

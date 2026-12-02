@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10 — 2026-12-02
+
+- Auto LoL muestra los campeones rivales en sus posiciones asignadas y habilita sus nombres para el dictado y la entrada manual.
+- Se puede decir el tiempo antes o después del rol o campeón. La lista sigue mostrando el rol.
+- Se ajustó la interpretación de minutos de un dígito y se da prioridad a las palabras reconocidas antes de usar el texto formateado por Windows.
+
 ## v0.9 — 2026-12-02
 
 - El atajo de escritura acepta cualquier ventana en primer plano, incluidas las del cliente y el juego.

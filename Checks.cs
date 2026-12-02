@@ -57,7 +57,9 @@ namespace FrackSpellTimers
                     CheckLeagueClient();
                     log.WriteLine("OK: conexión local y fases de LoL.");
                     CheckVoiceSyntax();
-                    log.WriteLine("OK: 6.000 combinaciones habladas de minuto y segundo, aliases y frases de ejemplo.");
+                    log.WriteLine("OK: 6.000 tiempos con cardinales, dígitos y orden invertido.");
+                    ChampionLineup lineup = CheckLineup();
+                    log.WriteLine("OK: posiciones rivales, nombres de campeones, compañeros excluidos y roles incompletos.");
                     CheckTyping();
                     log.WriteLine("OK: timings completos con teclas del teclado activo, con y sin Bloq Mayús.");
 
@@ -65,11 +67,13 @@ namespace FrackSpellTimers
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
 
                     CheckWindow();
-                    log.WriteLine("OK: ventana de Windows y separación del selector de Teleport.");
+                    CheckPortraitCard(lineup);
+                    log.WriteLine("OK: ventana, tarjetas con retrato y separación del selector de Teleport.");
                     CheckMedia(log);
 
                     var clock = Stopwatch.StartNew();
                     Voice.CreateGrammar(CultureInfo.GetCultureInfo("es-ES"));
+                    Voice.CreateGrammar(CultureInfo.GetCultureInfo("es-ES"), lineup);
                     log.WriteLine("OK: gramática de voz compilada en {0} ms.", clock.ElapsedMilliseconds);
 
                     Voice engine = null;
@@ -85,6 +89,10 @@ namespace FrackSpellTimers
                             CheckUtterance(engine.Emulate("quince treinta de carry"), 15, 30, "adc", "flash");
                             CheckUtterance(engine.Emulate("once veinte jungla"), 11, 20, "jg", "flash");
                             CheckUtterance(engine.Emulate("once treinta jungla"), 11, 30, "jg", "flash");
+                            CheckUtterance(engine.Emulate("minuto tres once jungla"), 3, 11, "jg", "flash");
+                            CheckUtterance(engine.Emulate("a de carry quince veinte"), 15, 20, "adc", "flash");
+                            CheckUtterance(engine.Emulate("keitlin quince veinte", lineup), 15, 20, "adc", "flash");
+                            CheckUtterance(engine.Emulate("quince veinte renekton", lineup), 15, 20, "top", "flash");
                         }
                         log.WriteLine("OK: comandos de voz emulados con y sin segundos.");
                     }
@@ -228,7 +236,11 @@ namespace FrackSpellTimers
             var forms = VoiceSyntax.NumberForms(100);
             for (int minute = 0; minute < 100; minute++)
                 for (int second = 0; second < 60; second++)
+                {
                     CheckSpoken(forms[2 * minute] + " " + forms[2 * second] + " jungla", minute, second, "jg");
+                    CheckSpoken("ad carry " + forms[2 * minute] + " " + forms[2 * second], minute, second, "adc");
+                    CheckSpoken(forms[2 * minute + 1] + " " + forms[2 * second + 1] + " top", minute, second, "top");
+                }
 
             CheckSpoken("15 30 jungla", 15, 30, "jg");
             CheckSpoken("1530 mid", 15, 30, "mid");
@@ -241,9 +253,77 @@ namespace FrackSpellTimers
             CheckSpoken("once con un segundo jungla", 11, 1, "jg");
             CheckSpoken("veintidós soporte", 22, 0, "supp");
             CheckSpoken("treinta y uno con cincuenta y nueve top te pe", 31, 59, "top", "tp");
+            CheckSpoken("minuto tres once jungla", 3, 11, "jg");
+            CheckSpoken("minuto tres uno uno jungla", 3, 11, "jg");
+            CheckSpoken("jungla 311", 3, 11, "jg");
+            CheckSpoken("mid tres minutos con once segundos ignite", 3, 11, "mid", "ignite");
+            CheckSpoken("15:20 AD carry", 15, 20, "adc");
+            CheckSpoken("AD carry 15:20", 15, 20, "adc");
+            CheckSpoken("top 15:20 te pe", 15, 20, "top", "tp");
             Command invalid;
-            if (VoiceSyntax.TryParse("once sesenta jungla", out invalid) || VoiceSyntax.TryParse("once veinte cualquier cosa", out invalid))
+            if (VoiceSyntax.TryParse("once sesenta jungla", out invalid) ||
+                VoiceSyntax.TryParse("once veinte cualquier cosa", out invalid) ||
+                VoiceSyntax.TryParse("top flash 15:20 ignite", out invalid))
                 throw new InvalidOperationException("Se aceptó un dictado inválido.");
+        }
+
+        private static ChampionLineup CheckLineup()
+        {
+            var players = new[]
+            {
+                Player("Fran#TEST", "ORDER", "JUNGLE", "Viego", "Viego"),
+                Player("Ally#TEST", "ORDER", "BOTTOM", "Ashe", "Ashe"),
+                Player("Enemy1#TEST", "CHAOS", "TOP", "Renekton", "Renekton"),
+                Player("Enemy2#TEST", "CHAOS", "JUNGLE", "Khazix", "Kha'Zix"),
+                Player("Enemy3#TEST", "CHAOS", "MIDDLE", "MonkeyKing", "Wukong"),
+                Player("Enemy4#TEST", "CHAOS", "BOTTOM", "Caitlyn", "Caitlyn"),
+                Player("Enemy5#TEST", "CHAOS", "UTILITY", "Nunu", "Nunu y Willump")
+            };
+            ChampionLineup lineup = ReadLineup(players, "Fran#TEST");
+            if (!lineup.IsComplete || lineup.ForRole("top").Id != "Renekton" || lineup.ForRole("adc").Name != "Caitlyn" ||
+                lineup.FindRole("Viego") != null || lineup.FindRole("Ashe") != null)
+                throw new InvalidOperationException("La alineación incluyó el equipo incorrecto.");
+            CheckChampion("15:20 Caitlyn", lineup, "adc", "20:20adc");
+            CheckChampion("Caitlyn 15:20", lineup, "adc", "20:20adc");
+            CheckChampion("keitlin quince veinte", lineup, "adc", "20:20adc");
+            CheckChampion("15:20 Renekton", lineup, "top", "20:20top");
+            CheckChampion("renekton quince veinte", lineup, "top", "20:20top");
+            CheckChampion("15:20 kha zix", lineup, "jg", "20:20jg");
+            CheckChampion("wu kong 15:20", lineup, "mid", "20:20mid");
+            CheckChampion("15:20 nunu and willump", lineup, "supp", "20:20supp");
+
+            Equal(ReadLineup(players, "Desconocido").Signature, "");
+            var reversed = ReadLineup(players, "Enemy3#TEST");
+            Equal(reversed.FindRole("Ashe"), "adc");
+            if (reversed.FindRole("Caitlyn") != null) throw new InvalidOperationException("El lado rojo incluyó sus propios campeones.");
+            players[3] = Player("Enemy2#TEST", "CHAOS", "NONE", "Khazix", "Kha'Zix");
+            players[4] = Player("Enemy3#TEST", "CHAOS", "TOP", "MonkeyKing", "Wukong");
+            var unknown = ReadLineup(players, "Fran#TEST");
+            if (unknown.IsComplete || unknown.FindRole("Kha'Zix") != null || unknown.FindRole("Renekton") != null)
+                throw new InvalidOperationException("Se aceptó una posición desconocida o duplicada.");
+            return lineup;
+        }
+
+        private static string Player(string id, string team, string position, string raw, string name)
+        {
+            return "{\"riotId\":\"" + id + "\",\"team\":\"" + team + "\",\"position\":\"" + position +
+                "\",\"rawChampionName\":\"game_character_displayname_" + raw + "\",\"championName\":\"" + name + "\"}";
+        }
+
+        private static ChampionLineup ReadLineup(string[] players, string name)
+        {
+            using (var data = new MemoryStream(Encoding.UTF8.GetBytes("[" + string.Join(",", players) + "]")))
+                return ChampionLineup.Read(data, name);
+        }
+
+        private static void CheckChampion(string phrase, ChampionLineup lineup, string role, string output)
+        {
+            Command command;
+            if (!VoiceSyntax.TryParse(phrase, lineup, out command)) throw new InvalidOperationException("No se entendió: " + phrase);
+            CheckUtterance(command, 15, 20, role, "flash");
+            var timings = new ActiveTimings();
+            timings.Report(command, Cooldowns.Calculate(command, 0, Teleport.Auto, 0), TimeSpan.Zero);
+            Equal(timings.Text, output);
         }
 
         private static void CheckSpoken(string text, int minute, int second, string role, string spell = "flash")
@@ -330,6 +410,29 @@ namespace FrackSpellTimers
                 if (label == null || selector == null || label.Right >= selector.Left ||
                     label.GetPreferredSize(System.Drawing.Size.Empty).Width > label.Width)
                     throw new InvalidOperationException("El rótulo y el selector de Teleport se superponen.");
+            }
+        }
+
+        private static void CheckPortraitCard(ChampionLineup lineup)
+        {
+            using (var card = new RoleCard("top") { Size = new Size(85, 96) })
+            using (var icon = new Bitmap(32, 32))
+            using (var preview = new Bitmap(card.Width, card.Height))
+            using (var png = new MemoryStream())
+            {
+                Color testColor = Color.FromArgb(87, 31, 112);
+                using (var graphics = Graphics.FromImage(icon)) graphics.Clear(testColor);
+                icon.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                card.SetChampion(lineup.ForRole("top"));
+                card.SetPortrait(png.ToArray());
+                card.DrawToBitmap(preview, card.ClientRectangle);
+                Equal(card.AccessibleName, "top · Renekton");
+                if (preview.GetPixel(card.Width / 2, 20).ToArgb() != testColor.ToArgb())
+                    throw new InvalidOperationException("El retrato no se dibujó en la tarjeta.");
+                card.SetChampion(null);
+                card.DrawToBitmap(preview, card.ClientRectangle);
+                if (card.AccessibleName != "top" || preview.GetPixel(card.Width / 2, 20).ToArgb() == testColor.ToArgb())
+                    throw new InvalidOperationException("Se conservó el retrato de una partida anterior.");
             }
         }
 

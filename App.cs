@@ -50,6 +50,9 @@ namespace FrackSpellTimers
         private readonly TimingClipboard clipboard = new TimingClipboard();
         private readonly TypingHotkey typingHotkey;
         private readonly RoleCard[] roleCards = new RoleCard[Roles.Length];
+        private readonly ToolTip roleToolTip = new ToolTip();
+        private ChampionLineup lineup = ChampionLineup.Empty;
+        private TimeSpan nextLineupCheck;
         private HotkeyCapture hotkeyCapture;
         private bool captureTypeKey;
         private Keys hotkey = LoadHotkey(SettingsFile, Keys.F8);
@@ -257,7 +260,8 @@ namespace FrackSpellTimers
                 }
 
                 status.Text = "Reconociendo…";
-                Command command = await Task.Run(() => currentVoice.Recognize(audio));
+                ChampionLineup recognizedLineup = lineup;
+                Command command = await Task.Run(() => currentVoice.Recognize(audio, recognizedLineup));
                 if (IsDisposed || currentSession != session) return;
                 if (command == null) status.Text = string.IsNullOrWhiteSpace(currentVoice.LastHeard)
                     ? "No entendí la frase. Probá otra vez."
@@ -279,12 +283,12 @@ namespace FrackSpellTimers
         private void CalculateManual()
         {
             Command command;
-            if (Command.TryParse(manual.Text, out command))
+            if (VoiceSyntax.TryParse(manual.Text, lineup, out command))
                 Report(command, clock.Elapsed, haste.Value, (Teleport)teleport.SelectedIndex, level.Value);
             else
             {
                 Feedback.Click();
-                status.Text = "Escribí un tiempo válido y un rol, por ejemplo 13:22 jungla.";
+                status.Text = "Ingresá un tiempo y un rol o campeón rival, por ejemplo 13:22 jungla.";
             }
         }
 
@@ -401,6 +405,8 @@ namespace FrackSpellTimers
             liveConnected = false;
             livePhase = LeaguePhase.Unknown;
             liveTlsError = false;
+            nextLineupCheck = TimeSpan.Zero;
+            SetLineup(ChampionLineup.Empty);
             sync.Enabled = enable;
             Theme.StyleButton(syncButton, primary: enable);
         }
@@ -410,27 +416,65 @@ namespace FrackSpellTimers
             if (syncPending) return;
             syncPending = true;
             int version = syncVersion;
+            TimeSpan elapsed = clock.Elapsed;
+            TimeSpan? previousTime = matchClock.Confirmed(elapsed);
+            bool needsLineup = !lineup.IsComplete && elapsed >= nextLineupCheck;
             try
             {
-                MatchObservation observed = await Task.Run(() => LiveMatchClock.Observe());
+                MatchObservation observed = await Task.Run(() => LiveMatchClock.Observe(needsLineup, previousTime));
                 if (IsDisposed || version != syncVersion) return;
                 liveConnected = observed.Time.HasValue;
                 livePhase = observed.Phase;
                 liveTlsError = observed.TlsFailed;
                 if (liveConnected)
                 {
-                    if (matchClock.SetLive(observed.Time.Value, clock.Elapsed)) ClearTimings(notify: false);
+                    if (matchClock.SetLive(observed.Time.Value, clock.Elapsed))
+                    {
+                        ClearTimings(notify: false);
+                        SetLineup(ChampionLineup.Empty);
+                        nextLineupCheck = TimeSpan.Zero;
+                    }
+                    if (observed.LineupChecked)
+                    {
+                        nextLineupCheck = clock.Elapsed + TimeSpan.FromSeconds(5);
+                        if (observed.Lineup != null) SetLineup(observed.Lineup);
+                    }
                 }
-                else if (matchClock.Confirmed(clock.Elapsed).HasValue &&
-                    (livePhase == LeaguePhase.Ended || livePhase == LeaguePhase.Lobby || livePhase == LeaguePhase.Draft))
+                else if (livePhase == LeaguePhase.Ended || livePhase == LeaguePhase.Lobby || livePhase == LeaguePhase.Draft)
                 {
-                    matchClock.Clear();
-                    ClearTimings(notify: false);
+                    if (matchClock.Confirmed(clock.Elapsed).HasValue)
+                    {
+                        matchClock.Clear();
+                        ClearTimings(notify: false);
+                    }
+                    SetLineup(ChampionLineup.Empty);
+                    nextLineupCheck = TimeSpan.Zero;
                 }
                 else matchClock.FreezeLive();
                 RefreshExpirations();
             }
             finally { syncPending = false; }
+        }
+
+        private async void SetLineup(ChampionLineup next)
+        {
+            if (lineup.Signature == next.Signature) return;
+            lineup = next;
+            foreach (RoleCard card in roleCards)
+            {
+                EnemyChampion champion = next.ForRole(card.Text);
+                card.SetChampion(champion);
+                roleToolTip.SetToolTip(card, champion == null ? "" : champion.Name);
+            }
+            if (next.Signature.Length == 0) return;
+            var portraits = await Task.Run(() => ChampionPortraits.Load(next));
+            if (IsDisposed || lineup != next) return;
+            foreach (RoleCard card in roleCards)
+            {
+                EnemyChampion champion = next.ForRole(card.Text);
+                byte[] image;
+                if (champion != null && portraits.TryGetValue(champion.Id, out image)) card.SetPortrait(image);
+            }
         }
 
         private void RefreshClockLabel(TimeSpan? now)
@@ -564,6 +608,7 @@ namespace FrackSpellTimers
                 expiration.Dispose();
                 sync.Dispose();
                 typingHotkey.Dispose();
+                roleToolTip.Dispose();
                 if (recording != null) recording.Dispose();
                 if (voice != null && !decoding) voice.Dispose();
             }
