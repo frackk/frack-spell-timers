@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -11,8 +10,12 @@ namespace FrackSpellTimers
 {
     internal sealed class Voice : IDisposable
     {
-        private const float MinimumConfidence = 0.57f;
         private readonly SpeechRecognitionEngine engine;
+        private readonly Grammar timingGrammar;
+        private DictationGrammar dictation;
+        private bool triedDictation;
+
+        internal string LastHeard { get; private set; }
 
         internal Voice()
         {
@@ -27,9 +30,11 @@ namespace FrackSpellTimers
             {
                 engine.InitialSilenceTimeout = TimeSpan.FromSeconds(2);
                 engine.BabbleTimeout = TimeSpan.FromSeconds(2);
-                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(130);
-                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(320);
-                engine.LoadGrammar(CreateGrammar(recognizer.Culture));
+                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(220);
+                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(420);
+                engine.MaxAlternates = 4;
+                timingGrammar = CreateGrammar(recognizer.Culture);
+                engine.LoadGrammar(timingGrammar);
             }
             catch
             {
@@ -40,6 +45,22 @@ namespace FrackSpellTimers
 
         internal Command Recognize(byte[] audio)
         {
+            LastHeard = null;
+            Command command = RecognizeAudio(audio, 0.43f);
+            if (command != null || !TryLoadDictation()) return command;
+
+            timingGrammar.Enabled = false;
+            dictation.Enabled = true;
+            try { return RecognizeAudio(audio, 0.48f); }
+            finally
+            {
+                dictation.Enabled = false;
+                timingGrammar.Enabled = true;
+            }
+        }
+
+        private Command RecognizeAudio(byte[] audio, float confidence)
+        {
             using (var stream = new MemoryStream(audio, false))
             {
                 var format = new SpeechAudioFormatInfo(Microphone.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono);
@@ -47,8 +68,13 @@ namespace FrackSpellTimers
                 try
                 {
                     RecognitionResult result = engine.Recognize();
-                    if (result == null || result.Confidence < MinimumConfidence) return null;
-                    return ReadCommand(result);
+                    if (result == null) return null;
+                    LastHeard = result.Text;
+                    Command command;
+                    if (result.Confidence >= confidence && TryReadPhrase(result, out command)) return command;
+                    foreach (RecognizedPhrase alternative in result.Alternates)
+                        if (alternative.Confidence >= confidence && TryReadPhrase(alternative, out command)) return command;
+                    return null;
                 }
                 finally
                 {
@@ -57,79 +83,50 @@ namespace FrackSpellTimers
             }
         }
 
+        private bool TryLoadDictation()
+        {
+            if (triedDictation) return dictation != null;
+            triedDictation = true;
+            try
+            {
+                var fallback = new DictationGrammar { Enabled = false };
+                engine.LoadGrammar(fallback);
+                dictation = fallback;
+            }
+            catch (InvalidOperationException) { }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+            catch (COMException) { }
+            return dictation != null;
+        }
+
         internal Command Emulate(string text)
         {
             var result = engine.EmulateRecognize(text);
-            return result == null ? null : ReadCommand(result);
+            Command command;
+            return result != null && TryReadPhrase(result, out command) ? command : null;
         }
 
-        private static Command ReadCommand(RecognitionResult result)
+        private static bool TryReadPhrase(RecognizedPhrase phrase, out Command command)
         {
-            SemanticValue data = result.Semantics;
-            int second = data.ContainsKey("second") ? (int)data["second"].Value : 0;
-            return new Command((int)data["minute"].Value, second,
-                (string)data["role"].Value, data.ContainsKey("spell") ? (string)data["spell"].Value : "flash");
+            if (VoiceSyntax.TryParse(phrase.Text, out command)) return true;
+            return VoiceSyntax.TryParse(string.Join(" ", phrase.Words.Select(word => word.LexicalForm)), out command);
         }
 
         internal static Grammar CreateGrammar(CultureInfo culture)
         {
             var phrase = new GrammarBuilder { Culture = culture };
-            phrase.Append(new SemanticResultKey("minute", NumberChoices(100, culture)));
+            phrase.Append(new GrammarBuilder("minuto") { Culture = culture }, 0, 1);
+            phrase.Append(new Choices(VoiceSyntax.NumberForms(100)));
             var seconds = new GrammarBuilder { Culture = culture };
-            seconds.Append(new GrammarBuilder(new Choices("con", "minutos", "minuto", "dos puntos")) { Culture = culture }, 0, 1);
-            seconds.Append(new SemanticResultKey("second", NumberChoices(60, culture)));
+            seconds.Append(new GrammarBuilder(new Choices(VoiceSyntax.Separators)) { Culture = culture }, 0, 1);
+            seconds.Append(new Choices(VoiceSyntax.NumberForms(60)));
             seconds.Append(new GrammarBuilder("segundos") { Culture = culture }, 0, 1);
             phrase.Append(seconds, 0, 1);
-            phrase.Append(new SemanticResultKey("role", LabelChoices(Command.Roles, culture)));
-            var spell = new GrammarBuilder { Culture = culture };
-            spell.Append(new SemanticResultKey("spell", LabelChoices(Command.Spells, culture)));
+            phrase.Append(new Choices(Command.Roles.Values.SelectMany(names => names).ToArray()));
+            var spell = new GrammarBuilder(new Choices(Command.Spells.Values.SelectMany(names => names).ToArray())) { Culture = culture };
             phrase.Append(spell, 0, 1);
             return new Grammar(phrase);
-        }
-
-        private static GrammarBuilder NumberChoices(int limit, CultureInfo culture)
-        {
-            var choices = new Choices();
-            for (int number = 0; number < limit; number++)
-            {
-                AddMeaning(choices, culture, NumberInSpanish(number), number);
-                if (number < 10) AddMeaning(choices, culture, "cero " + NumberInSpanish(number), number);
-            }
-            return new GrammarBuilder(choices) { Culture = culture };
-        }
-
-        private static GrammarBuilder LabelChoices(Dictionary<string, string[]> labels, CultureInfo culture)
-        {
-            var choices = new Choices();
-            foreach (var entry in labels)
-                foreach (string word in entry.Value)
-                    AddMeaning(choices, culture, word, entry.Key);
-            return new GrammarBuilder(choices) { Culture = culture };
-        }
-
-        private static void AddMeaning(Choices choices, CultureInfo culture, string text, object meaning)
-        {
-            var word = new GrammarBuilder(text) { Culture = culture };
-            var alternative = new GrammarBuilder { Culture = culture };
-            alternative.Append(new SemanticResultValue(word, meaning));
-            choices.Add(alternative);
-        }
-
-        private static readonly string[] SmallNumbers =
-        {
-            "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez",
-            "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve",
-            "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis",
-            "veintisiete", "veintiocho", "veintinueve"
-        };
-
-        private static readonly string[] Tens = { "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa" };
-
-        private static string NumberInSpanish(int value)
-        {
-            if (value < SmallNumbers.Length) return SmallNumbers[value];
-            string tens = Tens[value / 10 - 3];
-            return value % 10 == 0 ? tens : tens + " y " + SmallNumbers[value % 10];
         }
 
         public void Dispose() { engine.Dispose(); }

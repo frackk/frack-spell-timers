@@ -27,10 +27,10 @@ namespace FrackSpellTimers
         private static readonly string[] Roles = { "top", "jg", "mid", "adc", "supp" };
         private static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlashVoz", "hotkey.txt");
-        private static readonly string CopySettingsFile = Path.Combine(Path.GetDirectoryName(SettingsFile), "copy-key.txt");
+        private static readonly string TypeSettingsFile = Path.Combine(Path.GetDirectoryName(SettingsFile), "copy-key.txt");
 
         private readonly Button bindHotkey = new Button();
-        private readonly Button bindCopyKey = new Button();
+        private readonly Button bindTypeKey = new Button();
         private readonly ChoiceField teleport = new ChoiceField("Automático (rango)", "Equipado, sin mejora de top",
             "Gratis de la misión de top", "Equipado y mejorado por misión");
         private readonly ValueStepper haste = new ValueStepper("aceleración", 200);
@@ -48,16 +48,15 @@ namespace FrackSpellTimers
         private readonly MatchClock matchClock = new MatchClock();
         private readonly ActiveTimings timings = new ActiveTimings();
         private readonly TimingClipboard clipboard = new TimingClipboard();
+        private readonly TypingHotkey typingHotkey;
         private readonly RoleCard[] roleCards = new RoleCard[Roles.Length];
         private HotkeyCapture hotkeyCapture;
-        private bool captureCopyKey;
+        private bool captureTypeKey;
         private Keys hotkey = LoadHotkey(SettingsFile, Keys.F8);
-        private Keys copyKey = LoadHotkey(CopySettingsFile, Keys.None);
+        private Keys typeKey = LoadHotkey(TypeSettingsFile, Keys.None);
         private Voice voice;
         private Microphone recording;
         private bool keyWasDown;
-        private bool copyWasDown;
-        private bool copyArmed;
         private bool decoding;
         private bool clipboardPending;
         private bool syncPending;
@@ -69,6 +68,11 @@ namespace FrackSpellTimers
 
         internal TimerWindow()
         {
+            typingHotkey = new TypingHotkey(target =>
+            {
+                if (IsHandleCreated && !Disposing && !IsDisposed)
+                    BeginInvoke((Action)(() => TypeTimings(target)));
+            });
             Text = "Frack’s Spell Timers";
             ClientSize = new Size(504, 546);
             FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -82,12 +86,12 @@ namespace FrackSpellTimers
             AddLabel("Frack's Spell Timers", 23, 16, 455, 42, 23, Theme.Ink, FontStyle.Bold);
             AddLabel("Atajos", 25, 68, 98, 25, 10, Theme.Muted, FontStyle.Bold);
             AddControl(bindHotkey, 138, 64, 164, 32);
-            AddControl(bindCopyKey, 310, 64, 168, 32);
+            AddControl(bindTypeKey, 310, 64, 168, 32);
             bindHotkey.AccessibleName = "Configurar tecla de voz";
-            bindCopyKey.AccessibleName = "Configurar tecla para copiar o pegar en Discord";
+            bindTypeKey.AccessibleName = "Configurar tecla para escribir los timings";
             UpdateKeyLabels();
-            bindHotkey.Click += (sender, args) => ToggleHotkeyCapture(forCopy: false);
-            bindCopyKey.Click += (sender, args) => ToggleHotkeyCapture(forCopy: true);
+            bindHotkey.Click += (sender, args) => ToggleHotkeyCapture(forTyping: false);
+            bindTypeKey.Click += (sender, args) => ToggleHotkeyCapture(forTyping: true);
 
             AddLabel("Reloj de partida", 25, 107, 142, 25, 10, Theme.Muted, FontStyle.Bold);
             AddTextField(matchInput, 167, 102, 84, 32);
@@ -147,6 +151,7 @@ namespace FrackSpellTimers
             AddTextField(output, 25, 353, 453, 58);
             output.ForeColor = Theme.Accent;
             status.ForeColor = Theme.Muted;
+            status.AutoEllipsis = true;
             status.SetBounds(25, 416, 453, 23);
             Controls.Add(status);
 
@@ -164,8 +169,7 @@ namespace FrackSpellTimers
             Shown += LoadVoice;
             Shown += (sender, args) =>
             {
-                copyWasDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
-                keyboard.Enabled = copyKey != Keys.None;
+                if (!typingHotkey.SetKey(typeKey)) status.Text = "Windows no pudo activar el atajo de escritura.";
                 SetAutoSync(true);
                 RefreshExpirations();
                 ReadLiveClock(this, EventArgs.Empty);
@@ -202,15 +206,6 @@ namespace FrackSpellTimers
                 if (selected != Keys.None) SaveHotkey(selected);
                 return;
             }
-            bool copyDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
-            if (copyDown && !copyWasDown) copyArmed = true;
-            if (copyArmed && !copyDown)
-            {
-                copyArmed = false;
-                RefreshExpirations();
-                if (CopyList()) DiscordShare.PasteIntoFocusedDiscord();
-            }
-            copyWasDown = copyDown;
             if (voice == null) return;
 
             bool down = HotkeyCapture.IsDown(hotkey);
@@ -241,8 +236,14 @@ namespace FrackSpellTimers
             try
             {
                 byte[] audio;
-                using (recording) { audio = recording.Finish(); }
-                recording = null;
+                using (var captured = recording)
+                {
+                    recording = null;
+                    // Conserva la última sílaba si se suelta la tecla al terminar de hablar.
+                    await Task.Delay(140);
+                    if (IsDisposed || currentSession != session) return;
+                    audio = captured.Finish();
+                }
                 if (audio.Length >= Microphone.Capacity)
                 {
                     status.Text = "Usá una frase de menos de 8 segundos.";
@@ -257,7 +258,9 @@ namespace FrackSpellTimers
                 status.Text = "Reconociendo…";
                 Command command = await Task.Run(() => currentVoice.Recognize(audio));
                 if (IsDisposed || currentSession != session) return;
-                if (command == null) status.Text = "No entendí la frase. Probá otra vez.";
+                if (command == null) status.Text = string.IsNullOrWhiteSpace(currentVoice.LastHeard)
+                    ? "No entendí la frase. Probá otra vez."
+                    : "No entendí: «" + currentVoice.LastHeard + "».";
                 else Report(command, reportedAt, selectedHaste, selectedTeleport, selectedLevel);
             }
             catch (Exception error)
@@ -447,7 +450,15 @@ namespace FrackSpellTimers
             if (clockStatus.Text != message) clockStatus.Text = message;
         }
 
-        private void ToggleHotkeyCapture(bool forCopy)
+        private void TypeTimings(IntPtr target)
+        {
+            if (IsDisposed || hotkeyCapture != null) return;
+            string message = timings.TextAt(matchClock.Confirmed(clock.Elapsed));
+            if (message.Length == 0) status.Text = "La lista está vacía.";
+            else status.Text = TextTyping.Type(target, message) ? "Timings escritos." : "No se pudo escribir en esa ventana.";
+        }
+
+        private void ToggleHotkeyCapture(bool forTyping)
         {
             Feedback.Click();
             if (hotkeyCapture != null)
@@ -457,48 +468,48 @@ namespace FrackSpellTimers
                 return;
             }
 
+            typingHotkey.SetKey(Keys.None);
             if (recording != null) recording.Dispose();
             recording = null;
             hotkeyCapture = new HotkeyCapture();
-            captureCopyKey = forCopy;
+            captureTypeKey = forTyping;
             keyboard.Start();
-            (forCopy ? bindCopyKey : bindHotkey).Text = "Cancelar";
+            (forTyping ? bindTypeKey : bindHotkey).Text = "Cancelar";
             status.Text = "Presioná la tecla que querés usar.";
         }
 
-        private void EndHotkeyCapture()
+        private bool EndHotkeyCapture()
         {
             hotkeyCapture = null;
-            keyboard.Enabled = voice != null || copyKey != Keys.None;
+            keyboard.Enabled = voice != null;
             keyWasDown = HotkeyCapture.IsDown(hotkey);
-            copyWasDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
-            copyArmed = false;
             UpdateKeyLabels();
+            return typingHotkey.SetKey(typeKey);
         }
 
         private void UpdateKeyLabels()
         {
             bindHotkey.Text = "Voz  ·  " + HotkeyCapture.Display(hotkey);
-            bindCopyKey.Text = "Copiar  ·  " + (copyKey == Keys.None ? "Asignar" : HotkeyCapture.Display(copyKey));
+            bindTypeKey.Text = "Escribir  ·  " + (typeKey == Keys.None ? "Asignar" : HotkeyCapture.Display(typeKey));
         }
 
         private void SaveHotkey(Keys selected)
         {
-            if (selected == (captureCopyKey ? hotkey : copyKey))
+            if (selected == (captureTypeKey ? hotkey : typeKey))
             {
                 status.Text = "Elegí una tecla distinta para el otro atajo.";
                 return;
             }
-            if (captureCopyKey) copyKey = selected;
+            if (captureTypeKey) typeKey = selected;
             else hotkey = selected;
-            string path = captureCopyKey ? CopySettingsFile : SettingsFile;
-            EndHotkeyCapture();
+            string path = captureTypeKey ? TypeSettingsFile : SettingsFile;
+            bool typingReady = EndHotkeyCapture();
             Feedback.Change();
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllText(path, selected.ToString());
-                status.Text = "Tecla guardada.";
+                status.Text = typingReady ? "Tecla guardada." : "Tecla guardada. Windows no pudo activar la escritura.";
             }
             catch (IOException) { status.Text = "La tecla se cambió para esta sesión."; }
             catch (UnauthorizedAccessException) { status.Text = "La tecla se cambió para esta sesión."; }
@@ -537,6 +548,7 @@ namespace FrackSpellTimers
                 keyboard.Dispose();
                 expiration.Dispose();
                 sync.Dispose();
+                typingHotkey.Dispose();
                 if (recording != null) recording.Dispose();
                 if (voice != null && !decoding) voice.Dispose();
             }

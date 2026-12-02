@@ -27,9 +27,9 @@ namespace FrackSpellTimers
         internal static readonly Dictionary<string, string[]> Roles = new Dictionary<string, string[]>
         {
             { "top", new[] { "top", "superior" } },
-            { "jg", new[] { "jungla", "jungle", "jg" } },
-            { "mid", new[] { "mid", "medio", "central" } },
-            { "adc", new[] { "adc", "a de ce", "ad carry", "a de carry", "a de carri", "bot", "tirador" } },
+            { "jg", new[] { "jungla", "jungle", "yungla", "yangle", "jg", "jota ge" } },
+            { "mid", new[] { "mid", "mit", "medio", "central" } },
+            { "adc", new[] { "adc", "a de ce", "ad carry", "a de carry", "a de carri", "de carry", "de carri", "carry", "carri", "bot", "tirador" } },
             { "supp", new[] { "support", "soporte", "sup", "supp", "apoyo", "saport" } }
         };
 
@@ -73,7 +73,7 @@ namespace FrackSpellTimers
             return Spells.FirstOrDefault(spell => spell.Value.Contains(alias)).Key;
         }
 
-        private static string Normalize(string text)
+        internal static string Normalize(string text)
         {
             string decomposed = text.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
             string plain = new string(decomposed.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark).ToArray());

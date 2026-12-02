@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7 · 2026-12-02
+
+- Se corrigió el dictado de tiempos completos. Acepta números enteros y dígitos separados, alias como «de carry» y variantes con «con» o «y».
+- El segundo atajo escribe los timings vigentes en el campo enfocado. Usa un lote de teclado y conserva la tecla configurada en versiones anteriores.
+- Se corrigió el dibujo del selector de Teleport y de su menú.
+
 ## v0.6 · 2026-12-02
 
 - Auto LoL arranca habilitado. El reloj distingue selección, carga y partida, y cuenta desde el primer `gameTime` válido del juego.

@@ -32,8 +32,8 @@ namespace FrackSpellTimers
     {
         private readonly ContextMenuStrip choices = new ContextMenuStrip
         {
-            BackColor = Theme.Field, ForeColor = Theme.Ink, ShowImageMargin = false,
-            Renderer = new ToolStripProfessionalRenderer(new MenuColors())
+            BackColor = Theme.Field, ForeColor = Theme.Ink, ShowImageMargin = false, ShowCheckMargin = false,
+            Padding = new Padding(1), DropShadowEnabled = false, Renderer = new ChoiceMenuRenderer()
         };
 
         internal ChoiceField(params string[] labels)
@@ -65,13 +65,18 @@ namespace FrackSpellTimers
 
         protected override void OnPaint(PaintEventArgs args)
         {
-            base.OnPaint(args);
+            var graphics = args.Graphics;
+            graphics.Clear(Theme.Field);
+            using (var border = new Pen(Focused ? Theme.Muted : Theme.Line))
+                graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            TextRenderer.DrawText(graphics, Text, Font, new Rectangle(10, 0, Math.Max(0, Width - 36), Height),
+                Theme.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             int x = Width - 15;
             int y = Height / 2;
             using (var pen = new Pen(Theme.Muted, 1.4f))
             {
-                args.Graphics.DrawLine(pen, x - 4, y - 2, x, y + 2);
-                args.Graphics.DrawLine(pen, x, y + 2, x + 4, y - 2);
+                graphics.DrawLine(pen, x - 4, y - 2, x, y + 2);
+                graphics.DrawLine(pen, x, y + 2, x + 4, y - 2);
             }
         }
 
@@ -81,12 +86,24 @@ namespace FrackSpellTimers
             base.Dispose(disposing);
         }
 
-        private sealed class MenuColors : ProfessionalColorTable
+        private sealed class ChoiceMenuRenderer : ToolStripRenderer
         {
-            public override Color ToolStripDropDownBackground { get { return Theme.Field; } }
-            public override Color MenuBorder { get { return Theme.Line; } }
-            public override Color MenuItemBorder { get { return Theme.Line; } }
-            public override Color MenuItemSelected { get { return Color.FromArgb(37, 58, 70); } }
+            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs args)
+            {
+                using (var brush = new SolidBrush(Theme.Field)) args.Graphics.FillRectangle(brush, args.AffectedBounds);
+            }
+
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs args)
+            {
+                var window = args.ToolStrip.ClientRectangle;
+                using (var pen = new Pen(Theme.Line)) args.Graphics.DrawRectangle(pen, 0, 0, window.Width - 1, window.Height - 1);
+            }
+
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs args)
+            {
+                Color color = args.Item.Selected ? Color.FromArgb(37, 58, 70) : Theme.Field;
+                using (var brush = new SolidBrush(color)) args.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, args.Item.Size));
+            }
         }
     }
 

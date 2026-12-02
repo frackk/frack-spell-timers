@@ -23,7 +23,12 @@ namespace FrackSpellTimers
 
         internal void Clear() { entries.Clear(); }
 
-        internal string Text { get { return string.Join(", ", entries.Select(entry => entry.Text)); } }
+        internal string Text { get { return TextAt(null); } }
+
+        internal string TextAt(TimeSpan? now)
+        {
+            return string.Join(", ", entries.Where(entry => !now.HasValue || entry.ExpiresAt > now.Value).Select(entry => entry.Text));
+        }
 
         internal string Countdown(string role, TimeSpan? now, out string spell)
         {

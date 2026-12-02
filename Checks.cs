@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
@@ -54,7 +55,11 @@ namespace FrackSpellTimers
                     CheckMatchClock();
                     log.WriteLine("OK: reloj manual, muestra del reloj de LoL y aviso registrado 40 s después.");
                     CheckLeagueClient();
-                    log.WriteLine("OK: conexión local, fases de LoL y filtro del atajo de Discord.");
+                    log.WriteLine("OK: conexión local y fases de LoL.");
+                    CheckVoiceSyntax();
+                    log.WriteLine("OK: 6.000 combinaciones habladas de minuto y segundo, aliases y frases de ejemplo.");
+                    CheckTyping();
+                    log.WriteLine("OK: lote de teclado Unicode sin teclas de control y exclusión de LoL.");
 
                     CheckHotkeys();
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
@@ -77,6 +82,9 @@ namespace FrackSpellTimers
                             CheckUtterance(engine.Emulate("quince support"), 15, 0, "supp", "flash");
                             CheckUtterance(engine.Emulate("trece veintidós jungla"), 13, 22, "jg", "flash");
                             CheckUtterance(engine.Emulate("quince support ignite"), 15, 0, "supp", "ignite");
+                            CheckUtterance(engine.Emulate("quince treinta de carry"), 15, 30, "adc", "flash");
+                            CheckUtterance(engine.Emulate("once veinte jungla"), 11, 20, "jg", "flash");
+                            CheckUtterance(engine.Emulate("once treinta jungla"), 11, 30, "jg", "flash");
                         }
                         log.WriteLine("OK: comandos de voz emulados con y sin segundos.");
                     }
@@ -213,9 +221,58 @@ namespace FrackSpellTimers
                 throw new InvalidOperationException("Una fase del cliente quedó mal identificada.");
             using (var data = new MemoryStream(Encoding.UTF8.GetBytes("{\"gameTime\":-0.5}")))
                 if (LiveMatchClock.ReadTime(data).HasValue) throw new InvalidOperationException("Se inició el reloj antes del minuto cero.");
-            if (!DiscordShare.IsDiscord("Discord") || !DiscordShare.IsDiscord("DiscordPTB") ||
-                DiscordShare.IsDiscord("League of Legends") || DiscordShare.IsDiscord("notepad"))
-                throw new InvalidOperationException("El atajo no distingue la ventana de Discord.");
+        }
+
+        private static void CheckVoiceSyntax()
+        {
+            var forms = VoiceSyntax.NumberForms(100);
+            for (int minute = 0; minute < 100; minute++)
+                for (int second = 0; second < 60; second++)
+                    CheckSpoken(forms[2 * minute] + " " + forms[2 * second] + " jungla", minute, second, "jg");
+
+            CheckSpoken("15 30 jungla", 15, 30, "jg");
+            CheckSpoken("1530 mid", 15, 30, "mid");
+            CheckSpoken("quince treinta de carry", 15, 30, "adc");
+            CheckSpoken("once veinte jungla", 11, 20, "jg");
+            CheckSpoken("11 30 yungla.", 11, 30, "jg");
+            CheckSpoken("minuto once y diez mit", 11, 10, "mid");
+            CheckSpoken("uno uno tres cero jungla", 11, 30, "jg");
+            CheckSpoken("once cero uno a de ce", 11, 1, "adc");
+            CheckSpoken("once con un segundo jungla", 11, 1, "jg");
+            CheckSpoken("veintidós soporte", 22, 0, "supp");
+            CheckSpoken("treinta y uno con cincuenta y nueve top te pe", 31, 59, "top", "tp");
+            Command invalid;
+            if (VoiceSyntax.TryParse("once sesenta jungla", out invalid) || VoiceSyntax.TryParse("once veinte cualquier cosa", out invalid))
+                throw new InvalidOperationException("Se aceptó un dictado inválido.");
+        }
+
+        private static void CheckSpoken(string text, int minute, int second, string role, string spell = "flash")
+        {
+            Command command;
+            if (!VoiceSyntax.TryParse(text, out command)) throw new InvalidOperationException("No se entendió: " + text);
+            CheckUtterance(command, minute, second, role, spell);
+        }
+
+        private static void CheckTyping()
+        {
+            if (!TextTyping.IsAllowedProcess("Discord") || !TextTyping.IsAllowedProcess("WhatsApp") ||
+                TextTyping.IsAllowedProcess("League of Legends") || TextTyping.IsAllowedProcess("LeagueClientUx") || TextTyping.IsAllowedProcess("Riot Client"))
+                throw new InvalidOperationException("El filtro de ventanas de escritura no es correcto.");
+            if (Marshal.SizeOf(typeof(TextTyping.Input)) != 40 || TextTyping.Encode("texto\r\n").Length != 0)
+                throw new InvalidOperationException("El lote incluye teclas de control o no tiene el tamaño de INPUT x64.");
+
+            var timings = new ActiveTimings();
+            Track(timings, "13:22 jungla", 0);
+            Track(timings, "15:30 mid", 1);
+            string text = timings.TextAt(TimeSpan.FromSeconds(1102));
+            Equal(text, "20:30mid");
+            Equal(timings.Text, "18:22jg, 20:30mid");
+            var events = TextTyping.Encode(text);
+            if (events.Length != text.Length * 2) throw new InvalidOperationException("El lote perdió caracteres.");
+            for (int i = 0; i < events.Length; i++)
+                if (events[i].Type != 1 || events[i].Payload.Key.VirtualKey != 0 || events[i].Payload.Key.Scan != text[i / 2] ||
+                    events[i].Payload.Key.Flags != (i % 2 == 0 ? 4u : 6u))
+                    throw new InvalidOperationException("El lote cambió el texto o incluyó una tecla física.");
         }
 
         private static void CheckHotkeys()
