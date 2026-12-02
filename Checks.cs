@@ -59,7 +59,7 @@ namespace FrackSpellTimers
                     CheckVoiceSyntax();
                     log.WriteLine("OK: 6.000 combinaciones habladas de minuto y segundo, aliases y frases de ejemplo.");
                     CheckTyping();
-                    log.WriteLine("OK: secuencia de teclado Unicode con números repetidos y exclusión de LoL.");
+                    log.WriteLine("OK: timings completos con teclas del teclado activo, con y sin Bloq Mayús.");
 
                     CheckHotkeys();
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
@@ -255,12 +255,9 @@ namespace FrackSpellTimers
 
         private static void CheckTyping()
         {
-            if (!TextTyping.IsAllowedProcess("Discord") || !TextTyping.IsAllowedProcess("WhatsApp") ||
-                TextTyping.IsAllowedProcess("League of Legends") || TextTyping.IsAllowedProcess("LeagueClientUx") || TextTyping.IsAllowedProcess("Riot Client"))
-                throw new InvalidOperationException("El filtro de ventanas de escritura no es correcto.");
             if (Marshal.SizeOf(typeof(TextTyping.Input)) != 40 ||
-                TextTyping.Type(null, "18:22jg\r\n") != TypingResult.Unavailable)
-                throw new InvalidOperationException("Se aceptaron teclas de control o el tamaño de INPUT x64 es incorrecto.");
+                TextTyping.Type(null, "18:22jg", false) != TypingResult.Unavailable)
+                throw new InvalidOperationException("La escritura aceptó un destino nulo o el tamaño de INPUT x64 es incorrecto.");
 
             var timings = new ActiveTimings();
             Track(timings, "13:22 jungla", 0);
@@ -269,16 +266,54 @@ namespace FrackSpellTimers
             string text = timings.TextAt(TimeSpan.FromSeconds(1102));
             Equal(text, "20:30mid, 21:55adc");
             Equal(timings.Text, "18:22jg, 20:30mid, 21:55adc");
-            var events = new TextTyping.Input[2];
-            foreach (char character in text)
-            {
-                TextTyping.Encode(character, events);
-                for (int i = 0; i < events.Length; i++)
-                    if (events[i].Type != 1 || events[i].Payload.Key.VirtualKey != 0 ||
-                        events[i].Payload.Key.Scan != character || events[i].Payload.Key.Flags != (i == 0 ? 4u : 6u))
-                        throw new InvalidOperationException("La secuencia alteró un carácter o incluyó una tecla física.");
-            }
+            IntPtr layout = GetKeyboardLayout(0);
+            string draft = timings.Text + ", 22:03-24:07top teleport";
+            foreach (bool capsLock in new[] { false, true })
+                Equal(TranslateTyping(draft, layout, capsLock), draft);
         }
+
+        private static string TranslateTyping(string draft, IntPtr layout, bool capsLock)
+        {
+            var events = new TextTyping.Input[4];
+            var keys = new byte[256];
+            keys[(int)Keys.CapsLock] = capsLock ? (byte)1 : (byte)0;
+            var output = new StringBuilder();
+            var letter = new StringBuilder(8);
+            foreach (char character in draft)
+            {
+                int count = TextTyping.Encode(character, layout, capsLock, events);
+                for (int i = 0; i < count; i++)
+                {
+                    var down = events[i];
+                    var up = events[count - 1 - i];
+                    if (down.Type != 1 || down.Payload.Key.VirtualKey != 0 || down.Payload.Key.Scan != up.Payload.Key.Scan ||
+                        ((down.Payload.Key.Flags ^ up.Payload.Key.Flags) != 2))
+                        throw new InvalidOperationException("La secuencia dejó una tecla sin soltar.");
+                }
+
+                var stroke = events[count / 2 - 1].Payload.Key;
+                if (stroke.Flags == 4)
+                {
+                    output.Append((char)stroke.Scan);
+                    continue;
+                }
+                uint scan = (uint)stroke.Scan | ((stroke.Flags & 1) != 0 ? 0xe000u : 0);
+                uint key = MapVirtualKeyEx(scan, 3, layout);
+                if (key == 0 || key == (uint)Keys.Enter || key == (uint)Keys.Escape || key == (uint)Keys.Tab)
+                    throw new InvalidOperationException("La secuencia incluyó una tecla ajena al texto.");
+                keys[(int)Keys.ShiftKey] = count == 4 ? (byte)128 : (byte)0;
+                letter.Clear();
+                if (ToUnicodeEx(key, scan, keys, letter, letter.Capacity, 4, layout) != 1)
+                    throw new InvalidOperationException("Windows no tradujo la pulsación a un carácter.");
+                output.Append(letter);
+            }
+            return output.ToString();
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint MapVirtualKeyEx(uint code, uint mapType, IntPtr layout);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int ToUnicodeEx(uint key, uint scan, byte[] state, StringBuilder text, int capacity, uint flags, IntPtr layout);
 
         private static void CheckWindow()
         {

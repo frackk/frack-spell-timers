@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -98,19 +97,9 @@ namespace FrackSpellTimers
         internal static TypingTarget Capture()
         {
             IntPtr window = GetForegroundWindow();
-            int pid;
             if (window == IntPtr.Zero) return null;
-            uint thread = GetWindowThreadProcessId(window, out pid);
-            IntPtr focus = FocusedControl(thread, window);
-            if (focus == IntPtr.Zero) return null;
-            try
-            {
-                using (var process = Process.GetProcessById(pid))
-                    return TextTyping.IsAllowedProcess(process.ProcessName) ? new TypingTarget(window, focus, thread) : null;
-            }
-            catch (ArgumentException) { return null; }
-            catch (InvalidOperationException) { return null; }
-            catch (System.ComponentModel.Win32Exception) { return null; }
+            uint thread = GetWindowThreadProcessId(window, IntPtr.Zero);
+            return thread == 0 ? null : new TypingTarget(window, FocusedControl(thread, window), thread);
         }
 
         internal bool IsCurrent()
@@ -118,10 +107,16 @@ namespace FrackSpellTimers
             return GetForegroundWindow() == window && FocusedControl(thread, window) == focus;
         }
 
+        internal IntPtr KeyboardLayout()
+        {
+            uint focusThread = focus == IntPtr.Zero ? 0 : GetWindowThreadProcessId(focus, IntPtr.Zero);
+            return GetKeyboardLayout(focusThread != 0 ? focusThread : thread);
+        }
+
         private static IntPtr FocusedControl(uint thread, IntPtr window)
         {
             var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
-            return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window
+            return GetGUIThreadInfo(thread, ref info) && info.Active == window
                 ? info.Focus : IntPtr.Zero;
         }
 
@@ -143,7 +138,8 @@ namespace FrackSpellTimers
         }
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+        [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
         [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     }
 
@@ -152,18 +148,13 @@ namespace FrackSpellTimers
     internal static class TextTyping
     {
         private const uint KeyEvent = 1;
+        private const uint Extended = 1;
         private const uint Unicode = 4;
         private const uint KeyUp = 2;
+        private const uint ScanCode = 8;
+        private const uint MapToScanCode = 4;
         private const int CharacterPauseMs = 5;
         private static readonly int InputSize = Marshal.SizeOf(typeof(Input));
-
-        internal static bool IsAllowedProcess(string name)
-        {
-            return !string.Equals(name, "League of Legends", StringComparison.OrdinalIgnoreCase) &&
-                !name.StartsWith("LeagueClient", StringComparison.OrdinalIgnoreCase) &&
-                !name.StartsWith("RiotClient", StringComparison.OrdinalIgnoreCase) &&
-                !name.StartsWith("Riot Client", StringComparison.OrdinalIgnoreCase);
-        }
 
         internal static bool ModifiersHeld()
         {
@@ -171,42 +162,67 @@ namespace FrackSpellTimers
                 HotkeyCapture.IsDown(Keys.ShiftKey) || HotkeyCapture.IsDown(Keys.LWin) || HotkeyCapture.IsDown(Keys.RWin);
         }
 
-        internal static TypingResult Type(TypingTarget target, string text)
+        internal static TypingResult Type(TypingTarget target, string text, bool capsLock)
         {
-            if (text.Length == 0) return TypingResult.Unavailable;
+            if (target == null || text.Length == 0) return TypingResult.Unavailable;
             foreach (char character in text)
                 if (char.IsControl(character)) return TypingResult.Unavailable;
 
-            var events = new Input[2];
+            IntPtr layout = target.KeyboardLayout();
+            var events = new Input[4];
             for (int i = 0; i < text.Length; i++)
             {
                 if (i != 0) Thread.Sleep(CharacterPauseMs);
-                if (!target.IsCurrent() || ModifiersHeld())
+                if (!target.IsCurrent() || target.KeyboardLayout() != layout || ModifiersHeld())
                     return i == 0 ? TypingResult.Unavailable : TypingResult.Interrupted;
 
-                Encode(text[i], events);
-                uint sent = SendInput(2, events, InputSize);
-                if (sent == 2) continue;
-                if (sent == 1)
+                int count = Encode(text[i], layout, capsLock, events);
+                int sent = (int)SendInput((uint)count, events, InputSize);
+                if (sent == count) continue;
+                if (sent > 0)
                 {
-                    // Complete the release without sending a second character down.
-                    events[0] = events[1];
-                    SendInput(1, events, InputSize);
+                    // Release only the keys Windows accepted. Never repeat a character.
+                    int firstRelease = Math.Max(sent, count - sent);
+                    Array.Copy(events, firstRelease, events, 0, count - firstRelease);
+                    SendInput((uint)(count - firstRelease), events, InputSize);
                 }
                 return i == 0 && sent == 0 ? TypingResult.Unavailable : TypingResult.Interrupted;
             }
             return TypingResult.Complete;
         }
 
-        internal static void Encode(char character, Input[] events)
+        internal static int Encode(char character, IntPtr layout, bool capsLock, Input[] events)
         {
-            events[0] = UnicodeInput(character, Unicode);
-            events[1] = UnicodeInput(character, Unicode | KeyUp);
+            short mapping = VkKeyScanEx(character, layout);
+            int shiftState = (mapping >> 8) & 0xff;
+            uint scan = MapVirtualKeyEx((uint)(mapping & 0xff), MapToScanCode, layout);
+            if (shiftState > 1 || scan == 0 || (scan > 0xff && (scan >> 8) != 0xe0))
+            {
+                events[0] = KeyInput(character, Unicode);
+                events[1] = KeyInput(character, Unicode | KeyUp);
+                return 2;
+            }
+
+            bool shift = (shiftState == 1) ^ (capsLock && char.IsLetter(character));
+            uint flags = ScanCode | (scan > 0xff ? Extended : 0);
+            if (!shift)
+            {
+                events[0] = KeyInput((ushort)(scan & 0xff), flags);
+                events[1] = KeyInput((ushort)(scan & 0xff), flags | KeyUp);
+                return 2;
+            }
+
+            ushort shiftScan = (ushort)MapVirtualKeyEx((uint)Keys.LShiftKey, MapToScanCode, layout);
+            events[0] = KeyInput(shiftScan, ScanCode);
+            events[1] = KeyInput((ushort)(scan & 0xff), flags);
+            events[2] = KeyInput((ushort)(scan & 0xff), flags | KeyUp);
+            events[3] = KeyInput(shiftScan, ScanCode | KeyUp);
+            return 4;
         }
 
-        private static Input UnicodeInput(char character, uint flags)
+        private static Input KeyInput(ushort scan, uint flags)
         {
-            return new Input { Type = KeyEvent, Payload = new InputPayload { Key = new KeyboardInput { Scan = character, Flags = flags } } };
+            return new Input { Type = KeyEvent, Payload = new InputPayload { Key = new KeyboardInput { Scan = scan, Flags = flags } } };
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -233,5 +249,7 @@ namespace FrackSpellTimers
         }
 
         [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [In] Input[] input, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanEx(char character, IntPtr layout);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint MapVirtualKeyEx(uint code, uint mapType, IntPtr layout);
     }
 }

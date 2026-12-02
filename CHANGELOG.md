@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9 — 2026-12-02
+
+- El atajo de escritura acepta cualquier ventana en primer plano, incluidas las del cliente y el juego.
+- La lista se escribe con las teclas de la distribución activa de Windows. Conserva la pausa entre caracteres y queda en el campo como borrador.
+
 ## v0.8 — 2026-12-02
 
 - El atajo de escritura se ejecuta al soltar la tecla. Cada carácter tiene su propia pulsación y liberación, con una pausa breve para que el campo de texto lo procese.

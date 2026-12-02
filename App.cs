@@ -463,11 +463,12 @@ namespace FrackSpellTimers
 
             typing = true;
             TypingResult result;
-            try { result = await Task.Run(() => TextTyping.Type(target, message)); }
+            bool capsLock = IsKeyLocked(Keys.CapsLock);
+            try { result = await Task.Run(() => TextTyping.Type(target, message, capsLock)); }
             finally { typing = false; }
 
             if (IsDisposed) return;
-            if (result == TypingResult.Complete) status.Text = "Timings escritos.";
+            if (result == TypingResult.Complete) status.Text = "Timings enviados al campo activo.";
             else if (result == TypingResult.Interrupted) status.Text = "Escritura interrumpida. Revisá el borrador.";
             else status.Text = "No se pudo escribir en esa ventana.";
         }

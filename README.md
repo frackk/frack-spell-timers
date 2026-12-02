@@ -23,9 +23,7 @@ Los timings vencen según ese reloj. Si el jungla gastó Flash a `13:22` y lo an
 
 Una entrada para el mismo rol y hechizo reemplaza la anterior si corresponde a un uso igual o posterior. **Limpiar lista** borra los timings. Si copiaste otra cosa, se respeta ese contenido. Con **Copiar lista** podés volver a copiar los timings activos.
 
-**Escribir · Asignar** permite elegir un segundo atajo. Poné el cursor en un campo de texto de Discord, WhatsApp u otro programa, pulsá la tecla y soltala. La lista vigente se escribe rápidamente y queda como borrador. El atajo conserva el portapapeles, y vos decidís cuándo enviar. Las ventanas de LoL y del cliente de Riot quedan excluidas. Si ya habías asignado la segunda tecla, se conserva.
-
-Para comprobar el portapapeles de Windows, pegá en el Bloc de notas. El chat de partida de LoL usa un portapapeles interno. Los timings siguen a la vista para escribirlos manualmente en ese chat.
+**Escribir · Asignar** permite elegir un segundo atajo. Abrí el chat o enfocá el campo de texto, pulsá la tecla y soltala. La lista vigente se escribe con el teclado activo de Windows y queda como borrador. El atajo conserva el portapapeles, y vos decidís cuándo enviar. Si ya habías asignado la segunda tecla, se conserva.
 
 La aplicación usa el micrófono predeterminado y el reconocimiento local de Windows en español. Si Windows no encuentra el reconocedor, revisá el paquete de voz en **Configuración → Hora e idioma → Idioma y región**. La entrada escrita sigue disponible.
 
