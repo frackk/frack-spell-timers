@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -13,6 +14,7 @@ namespace FrackSpellTimers
         private static int Main(string[] args)
         {
             if (args.Length == 2 && args[0] == "--check") return Checks.Run(args[1]);
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TimerWindow());
@@ -25,8 +27,10 @@ namespace FrackSpellTimers
         private static readonly string[] Roles = { "top", "jg", "mid", "adc", "supp" };
         private static readonly string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlashVoz", "hotkey.txt");
+        private static readonly string CopySettingsFile = Path.Combine(Path.GetDirectoryName(SettingsFile), "copy-key.txt");
 
         private readonly Button bindHotkey = new Button();
+        private readonly Button bindCopyKey = new Button();
         private readonly ChoiceField teleport = new ChoiceField("Automático (rango)", "Equipado, sin mejora de top",
             "Gratis de la misión de top", "Equipado y mejorado por misión");
         private readonly ValueStepper haste = new ValueStepper("aceleración", 200);
@@ -39,21 +43,27 @@ namespace FrackSpellTimers
         private readonly Button syncButton = new Button { Text = "Auto LoL" };
         private readonly Timer keyboard = new Timer { Interval = 15 };
         private readonly Timer expiration = new Timer { Interval = 250 };
-        private readonly Timer sync = new Timer { Interval = 1500 };
+        private readonly Timer sync = new Timer { Interval = 1000 };
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly MatchClock matchClock = new MatchClock();
         private readonly ActiveTimings timings = new ActiveTimings();
         private readonly TimingClipboard clipboard = new TimingClipboard();
         private readonly RoleCard[] roleCards = new RoleCard[Roles.Length];
         private HotkeyCapture hotkeyCapture;
-        private Keys hotkey = LoadHotkey();
+        private bool captureCopyKey;
+        private Keys hotkey = LoadHotkey(SettingsFile, Keys.F8);
+        private Keys copyKey = LoadHotkey(CopySettingsFile, Keys.None);
         private Voice voice;
         private Microphone recording;
         private bool keyWasDown;
+        private bool copyWasDown;
+        private bool copyArmed;
         private bool decoding;
         private bool clipboardPending;
         private bool syncPending;
         private bool liveConnected;
+        private LeaguePhase livePhase;
+        private bool liveTlsError;
         private int syncVersion;
         private int session;
 
@@ -70,10 +80,14 @@ namespace FrackSpellTimers
             Font = new Font("Segoe UI", 10);
 
             AddLabel("Frack's Spell Timers", 23, 16, 455, 42, 23, Theme.Ink, FontStyle.Bold);
-            AddLabel("Tecla para hablar", 25, 68, 204, 25, 10, Theme.Muted, FontStyle.Bold);
-            AddControl(bindHotkey, 302, 64, 176, 32);
-            bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
-            bindHotkey.Click += (sender, args) => ToggleHotkeyCapture();
+            AddLabel("Atajos", 25, 68, 98, 25, 10, Theme.Muted, FontStyle.Bold);
+            AddControl(bindHotkey, 138, 64, 164, 32);
+            AddControl(bindCopyKey, 310, 64, 168, 32);
+            bindHotkey.AccessibleName = "Configurar tecla de voz";
+            bindCopyKey.AccessibleName = "Configurar tecla para copiar o pegar en Discord";
+            UpdateKeyLabels();
+            bindHotkey.Click += (sender, args) => ToggleHotkeyCapture(forCopy: false);
+            bindCopyKey.Click += (sender, args) => ToggleHotkeyCapture(forCopy: true);
 
             AddLabel("Reloj de partida", 25, 107, 142, 25, 10, Theme.Muted, FontStyle.Bold);
             AddTextField(matchInput, 167, 102, 84, 32);
@@ -148,6 +162,14 @@ namespace FrackSpellTimers
             expiration.Tick += (sender, args) => RefreshExpirations();
             sync.Tick += ReadLiveClock;
             Shown += LoadVoice;
+            Shown += (sender, args) =>
+            {
+                copyWasDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
+                keyboard.Enabled = copyKey != Keys.None;
+                SetAutoSync(true);
+                RefreshExpirations();
+                ReadLiveClock(this, EventArgs.Empty);
+            };
         }
 
         private async void LoadVoice(object sender, EventArgs args)
@@ -180,6 +202,15 @@ namespace FrackSpellTimers
                 if (selected != Keys.None) SaveHotkey(selected);
                 return;
             }
+            bool copyDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
+            if (copyDown && !copyWasDown) copyArmed = true;
+            if (copyArmed && !copyDown)
+            {
+                copyArmed = false;
+                RefreshExpirations();
+                if (CopyList()) DiscordShare.PasteIntoFocusedDiscord();
+            }
+            copyWasDown = copyDown;
             if (voice == null) return;
 
             bool down = HotkeyCapture.IsDown(hotkey);
@@ -257,8 +288,9 @@ namespace FrackSpellTimers
         {
             ReadyTime ready = Cooldowns.Calculate(command, selectedHaste, selectedTeleport, selectedLevel);
             RefreshExpirations();
-            TimeSpan? now = matchClock.Current(clock.Elapsed);
-            if (now.HasValue && now.Value.TotalSeconds >= ready.Latest)
+            TimeSpan elapsed = clock.Elapsed;
+            TimeSpan? confirmed = matchClock.Confirmed(elapsed);
+            if (confirmed.HasValue && confirmed.Value.TotalSeconds >= ready.Latest)
             {
                 status.Text = "Ese hechizo ya está disponible según el reloj.";
                 return;
@@ -266,16 +298,16 @@ namespace FrackSpellTimers
             timings.Report(command, ready, reportedAt);
             output.Text = timings.Text;
             CopyList();
-            RefreshRoleCards(now);
+            RefreshRoleCards(matchClock.Current(elapsed));
         }
 
-        private void CopyList()
+        private bool CopyList()
         {
             if (output.TextLength == 0)
             {
                 Feedback.Click();
                 status.Text = "La lista está vacía.";
-                return;
+                return false;
             }
             bool copied = clipboard.Write(Handle, output.Text, onlyIfOwned: false);
             if (copied)
@@ -285,12 +317,15 @@ namespace FrackSpellTimers
             }
             status.Text = copied ? "Lista copiada." : "Portapapeles ocupado. Probá con Copiar lista.";
             UpdateExpirationTimer();
+            return copied;
         }
 
         private void RefreshExpirations()
         {
-            TimeSpan? now = matchClock.Current(clock.Elapsed);
-            if (now.HasValue && timings.Expire(now.Value))
+            TimeSpan elapsed = clock.Elapsed;
+            TimeSpan? now = matchClock.Current(elapsed);
+            TimeSpan? confirmed = matchClock.Confirmed(elapsed);
+            if (confirmed.HasValue && timings.Expire(confirmed.Value))
             {
                 output.Text = timings.Text;
                 clipboardPending = true;
@@ -324,7 +359,7 @@ namespace FrackSpellTimers
 
         private void UpdateExpirationTimer()
         {
-            expiration.Enabled = matchClock.IsManual || clipboardPending;
+            expiration.Enabled = matchClock.IsManual || liveConnected || clipboardPending;
         }
 
         private void RefreshRoleCards(TimeSpan? now)
@@ -360,6 +395,8 @@ namespace FrackSpellTimers
         {
             syncVersion++;
             liveConnected = false;
+            livePhase = LeaguePhase.Unknown;
+            liveTlsError = false;
             sync.Enabled = enable;
             Theme.StyleButton(syncButton, primary: enable);
         }
@@ -371,10 +408,22 @@ namespace FrackSpellTimers
             int version = syncVersion;
             try
             {
-                TimeSpan? observed = await Task.Run(() => LiveMatchClock.Read());
+                MatchObservation observed = await Task.Run(() => LiveMatchClock.Observe());
                 if (IsDisposed || version != syncVersion) return;
-                liveConnected = observed.HasValue;
-                if (observed.HasValue && matchClock.SetLive(observed.Value)) ClearTimings(notify: false);
+                liveConnected = observed.Time.HasValue;
+                livePhase = observed.Phase;
+                liveTlsError = observed.TlsFailed;
+                if (liveConnected)
+                {
+                    if (matchClock.SetLive(observed.Time.Value, clock.Elapsed)) ClearTimings(notify: false);
+                }
+                else if (matchClock.Confirmed(clock.Elapsed).HasValue &&
+                    (livePhase == LeaguePhase.Ended || livePhase == LeaguePhase.Lobby || livePhase == LeaguePhase.Draft))
+                {
+                    matchClock.Clear();
+                    ClearTimings(notify: false);
+                }
+                else matchClock.FreezeLive();
                 RefreshExpirations();
             }
             finally { syncPending = false; }
@@ -388,11 +437,17 @@ namespace FrackSpellTimers
                 string time = MatchClock.Format((int)now.Value.TotalSeconds);
                 message = time + (matchClock.IsManual ? "  ·  Manual" : liveConnected ? "  ·  Sincronizado con LoL" : "  ·  Sin conexión, reloj detenido");
             }
-            else message = sync.Enabled ? "Esperando una partida de LoL…" : "Ajustá el reloj o activá Auto LoL.";
+            else if (!sync.Enabled) message = "Ajustá el reloj o activá Auto LoL.";
+            else if (liveTlsError) message = "No se pudo validar la conexión al reloj de LoL.";
+            else if (livePhase == LeaguePhase.Draft) message = "Selección de campeón · esperando el reloj.";
+            else if (livePhase == LeaguePhase.Loading || livePhase == LeaguePhase.InGame) message = "Partida detectada · esperando el primer tiempo.";
+            else if (livePhase == LeaguePhase.Ended) message = "Partida finalizada.";
+            else if (livePhase == LeaguePhase.Lobby) message = "Cliente conectado · esperando una partida.";
+            else message = "Buscando League of Legends…";
             if (clockStatus.Text != message) clockStatus.Text = message;
         }
 
-        private void ToggleHotkeyCapture()
+        private void ToggleHotkeyCapture(bool forCopy)
         {
             Feedback.Click();
             if (hotkeyCapture != null)
@@ -405,45 +460,61 @@ namespace FrackSpellTimers
             if (recording != null) recording.Dispose();
             recording = null;
             hotkeyCapture = new HotkeyCapture();
+            captureCopyKey = forCopy;
             keyboard.Start();
-            bindHotkey.Text = "Cancelar";
+            (forCopy ? bindCopyKey : bindHotkey).Text = "Cancelar";
             status.Text = "Presioná la tecla que querés usar.";
         }
 
         private void EndHotkeyCapture()
         {
             hotkeyCapture = null;
-            keyboard.Enabled = voice != null;
+            keyboard.Enabled = voice != null || copyKey != Keys.None;
             keyWasDown = HotkeyCapture.IsDown(hotkey);
-            bindHotkey.Text = HotkeyCapture.Display(hotkey) + "  ·  Cambiar";
+            copyWasDown = copyKey != Keys.None && HotkeyCapture.IsDown(copyKey);
+            copyArmed = false;
+            UpdateKeyLabels();
+        }
+
+        private void UpdateKeyLabels()
+        {
+            bindHotkey.Text = "Voz  ·  " + HotkeyCapture.Display(hotkey);
+            bindCopyKey.Text = "Copiar  ·  " + (copyKey == Keys.None ? "Asignar" : HotkeyCapture.Display(copyKey));
         }
 
         private void SaveHotkey(Keys selected)
         {
-            hotkey = selected;
+            if (selected == (captureCopyKey ? hotkey : copyKey))
+            {
+                status.Text = "Elegí una tecla distinta para el otro atajo.";
+                return;
+            }
+            if (captureCopyKey) copyKey = selected;
+            else hotkey = selected;
+            string path = captureCopyKey ? CopySettingsFile : SettingsFile;
             EndHotkeyCapture();
             Feedback.Change();
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
-                File.WriteAllText(SettingsFile, hotkey.ToString());
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(path, selected.ToString());
                 status.Text = "Tecla guardada.";
             }
             catch (IOException) { status.Text = "La tecla se cambió para esta sesión."; }
             catch (UnauthorizedAccessException) { status.Text = "La tecla se cambió para esta sesión."; }
         }
 
-        private static Keys LoadHotkey()
+        private static Keys LoadHotkey(string path, Keys fallback)
         {
             try
             {
                 Keys saved;
-                if (File.Exists(SettingsFile) && Enum.TryParse(File.ReadAllText(SettingsFile), out saved) &&
+                if (File.Exists(path) && Enum.TryParse(File.ReadAllText(path), out saved) &&
                     HotkeyCapture.IsKeyboardKey(saved)) return saved;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            return Keys.F8;
+            return fallback;
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)

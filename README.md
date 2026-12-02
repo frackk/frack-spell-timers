@@ -17,13 +17,15 @@ Flash es el hechizo predeterminado. Para otro, decilo al final. Por ejemplo, `15
 ## Reloj de partida
 
 - **Manual.** Escribí el tiempo que ves en la partida, por ejemplo `14:02`, y tocá **Ajustar**. Podés corregirlo en cualquier momento.
-- **Auto LoL.** Activalo mientras jugás. El reloj lee el campo `gameTime` de la API local de Riot. Si pierde la conexión, conserva la última muestra hasta recuperar el enlace.
+- **Auto LoL.** Se activa al abrir el programa. La aplicación consulta la fase del cliente local cuando el juego todavía no ofrece el reloj. En partida toma `gameTime` de la API local de Riot. Si pierde la conexión, conserva la última muestra hasta recuperar el enlace.
 
 Los timings vencen según ese reloj. Si el jungla gastó Flash a `13:22` y lo anotás a `14:02`, la lista copia `18:22jg` y la tarjeta muestra `04:20`. Sin una referencia de reloj, `?` indica que falta sincronizar la cuenta regresiva.
 
 Una entrada para el mismo rol y hechizo reemplaza la anterior si corresponde a un uso igual o posterior. **Limpiar lista** borra los timings. Si copiaste otra cosa, se respeta ese contenido. Con **Copiar lista** podés volver a copiar los timings activos.
 
-El portapapeles es el de Windows. Para comprobar la copia, pegá en el Bloc de notas. El chat dentro de la partida de League usa un portapapeles interno y puede rechazar ese texto. La utilidad muestra los timings para poder escribirlos a mano.
+**Copiar · Asignar** permite elegir un segundo atajo. Al soltarlo, copia la lista vigente a Windows. Con Discord de escritorio activo y el cursor en el mensaje, también la pega en el borrador. Se envía con Enter desde Discord.
+
+Para comprobar el portapapeles de Windows, pegá en el Bloc de notas. El chat de partida de LoL usa un portapapeles interno. Los timings siguen a la vista para escribirlos manualmente en ese chat.
 
 La aplicación usa el micrófono predeterminado y el reconocimiento local de Windows en español. Si Windows no encuentra el reconocedor, revisá el paquete de voz en **Configuración → Hora e idioma → Idioma y región**. La entrada escrita sigue disponible.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6 · 2026-12-02
+
+- Auto LoL arranca habilitado. El reloj distingue selección, carga y partida, y cuenta desde el primer `gameTime` válido del juego.
+- Se acota el avance visual entre muestras del reloj. Los vencimientos usan el tiempo confirmado y la cuenta se detiene si se pierde la conexión.
+- Se puede configurar una segunda tecla para copiar los timings. En Discord de escritorio, pega la lista en el campo que esté enfocado.
+
 ## v0.5 · 2026-11-30
 
 - Los tiempos restantes se calculan con el reloj de partida. Anotar un hechizo tarde ya no le suma segundos al cooldown.

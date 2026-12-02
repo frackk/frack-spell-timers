@@ -53,6 +53,8 @@ namespace FrackSpellTimers
 
                     CheckMatchClock();
                     log.WriteLine("OK: reloj manual, muestra del reloj de LoL y aviso registrado 40 s después.");
+                    CheckLeagueClient();
+                    log.WriteLine("OK: conexión local, fases de LoL y filtro del atajo de Discord.");
 
                     CheckHotkeys();
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
@@ -181,12 +183,39 @@ namespace FrackSpellTimers
             using (var data = new MemoryStream(Encoding.UTF8.GetBytes("{\"gameMode\":\"CLASSIC\",\"gameTime\":842.25,\"mapNumber\":11}")))
                 observed = LiveMatchClock.ReadTime(data);
             if (observed != TimeSpan.FromSeconds(842.25)) throw new InvalidOperationException("No se leyó gameTime.");
-            if (clock.SetLive(observed.Value)) throw new InvalidOperationException("Se perdió la partida al pasar de manual a automático.");
-            if (clock.Current(reportedAt + TimeSpan.FromSeconds(3)) != observed)
-                throw new InvalidOperationException("El reloj automático avanzó sin recibir datos de LoL.");
-            if (!clock.SetLive(TimeSpan.FromSeconds(3))) throw new InvalidOperationException("No se detectó el reinicio del reloj.");
+            if (clock.SetLive(observed.Value, reportedAt)) throw new InvalidOperationException("Se perdió la partida al pasar de manual a automático.");
+            if (clock.Current(reportedAt + TimeSpan.FromSeconds(3)) != observed + TimeSpan.FromSeconds(1) ||
+                clock.Confirmed(reportedAt + TimeSpan.FromSeconds(3)) != observed)
+                throw new InvalidOperationException("La estimación avanzó más de lo previsto o adelantó el vencimiento confirmado.");
+            clock.SetLive(observed.Value, reportedAt + TimeSpan.FromSeconds(1));
+            if (clock.Current(reportedAt + TimeSpan.FromSeconds(2)) != observed) throw new InvalidOperationException("El reloj avanzó durante una pausa.");
+            if (!clock.SetLive(TimeSpan.FromSeconds(3), reportedAt + TimeSpan.FromSeconds(3)))
+                throw new InvalidOperationException("No se detectó el reinicio del reloj.");
+            clock.FreezeLive();
+            if (clock.Current(reportedAt + TimeSpan.FromSeconds(4)) != TimeSpan.FromSeconds(3))
+                throw new InvalidOperationException("El reloj avanzó sin conexión.");
             clock.Clear();
             if (clock.Current(reportedAt).HasValue) throw new InvalidOperationException("El reloj conservó un tiempo anterior.");
+        }
+
+        private static void CheckLeagueClient()
+        {
+            int port;
+            string password;
+            if (!LeagueClient.ParseConnection("LeagueClient:1300:54711:ejemplo:https", out port, out password) || port != 54711 || password != "ejemplo")
+                throw new InvalidOperationException("El formato local válido no se pudo leer.");
+            if (LeagueClient.ParseConnection("RiotClientServices:1300:54711:ejemplo:https", out port, out password) ||
+                LeagueClient.ParseConnection("LeagueClient:1300:70000:ejemplo:https", out port, out password) ||
+                LeagueClient.ParseConnection("LeagueClient:1300:54711:ejemplo:http", out port, out password))
+                throw new InvalidOperationException("Se aceptó una conexión local inválida.");
+            if (LeagueClient.PhaseOf("ChampSelect") != LeaguePhase.Draft || LeagueClient.PhaseOf("GameStart") != LeaguePhase.Loading ||
+                LeagueClient.PhaseOf("InProgress") != LeaguePhase.InGame || LeagueClient.PhaseOf("EndOfGame") != LeaguePhase.Ended)
+                throw new InvalidOperationException("Una fase del cliente quedó mal identificada.");
+            using (var data = new MemoryStream(Encoding.UTF8.GetBytes("{\"gameTime\":-0.5}")))
+                if (LiveMatchClock.ReadTime(data).HasValue) throw new InvalidOperationException("Se inició el reloj antes del minuto cero.");
+            if (!DiscordShare.IsDiscord("Discord") || !DiscordShare.IsDiscord("DiscordPTB") ||
+                DiscordShare.IsDiscord("League of Legends") || DiscordShare.IsDiscord("notepad"))
+                throw new InvalidOperationException("El atajo no distingue la ventana de Discord.");
         }
 
         private static void CheckHotkeys()
