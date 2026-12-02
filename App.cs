@@ -58,6 +58,7 @@ namespace FrackSpellTimers
         private Microphone recording;
         private bool keyWasDown;
         private bool decoding;
+        private bool typing;
         private bool clipboardPending;
         private bool syncPending;
         private bool liveConnected;
@@ -133,8 +134,8 @@ namespace FrackSpellTimers
             AddLabel("Nivel para TP", 259, 240, 116, 25, 10, Theme.Muted);
             AddControl(level, 388, 237, 90, 30);
 
-            AddLabel("Teleport de top", 25, 280, 154, 26, 10, Theme.Muted);
-            AddControl(teleport, 139, 280, 339, 29);
+            AddLabel("Teleport de top", 25, 280, 120, 29, 10, Theme.Muted).TextAlign = ContentAlignment.MiddleLeft;
+            AddControl(teleport, 155, 280, 323, 29);
             teleport.AccessibleName = "Teleport de top";
             AddLabel("Timings activos", 25, 319, 230, 25, 10, Theme.Muted, FontStyle.Bold);
             var copyList = new Button { Text = "Copiar lista" };
@@ -450,12 +451,25 @@ namespace FrackSpellTimers
             if (clockStatus.Text != message) clockStatus.Text = message;
         }
 
-        private void TypeTimings(IntPtr target)
+        private async void TypeTimings(TypingTarget target)
         {
-            if (IsDisposed || hotkeyCapture != null) return;
+            if (IsDisposed || hotkeyCapture != null || typing) return;
             string message = timings.TextAt(matchClock.Confirmed(clock.Elapsed));
-            if (message.Length == 0) status.Text = "La lista está vacía.";
-            else status.Text = TextTyping.Type(target, message) ? "Timings escritos." : "No se pudo escribir en esa ventana.";
+            if (message.Length == 0)
+            {
+                status.Text = "La lista está vacía.";
+                return;
+            }
+
+            typing = true;
+            TypingResult result;
+            try { result = await Task.Run(() => TextTyping.Type(target, message)); }
+            finally { typing = false; }
+
+            if (IsDisposed) return;
+            if (result == TypingResult.Complete) status.Text = "Timings escritos.";
+            else if (result == TypingResult.Interrupted) status.Text = "Escritura interrumpida. Revisá el borrador.";
+            else status.Text = "No se pudo escribir en esa ventana.";
         }
 
         private void ToggleHotkeyCapture(bool forTyping)
@@ -555,11 +569,12 @@ namespace FrackSpellTimers
             base.Dispose(disposing);
         }
 
-        private void AddLabel(string text, int x, int y, int width, int height, int size, Color color, FontStyle style = FontStyle.Regular)
+        private Label AddLabel(string text, int x, int y, int width, int height, int size, Color color, FontStyle style = FontStyle.Regular)
         {
             var label = new Label { Text = text, ForeColor = color, Font = new Font("Segoe UI", size, style) };
             label.SetBounds(x, y, width, height);
             Controls.Add(label);
+            return label;
         }
 
         private void AddControl(Control control, int x, int y, int width, int height)

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace FrackSpellTimers
@@ -11,15 +12,15 @@ namespace FrackSpellTimers
         private const int Injected = 0x10;
         private const int Released = 0x80;
         private readonly HookCallback callback;
-        private readonly Action<IntPtr> onPress;
+        private readonly Action<TypingTarget> onRelease;
         private IntPtr hook;
+        private TypingTarget target;
         private Keys key;
         private bool held;
-        private bool ignoreUntilUp;
 
-        internal TypingHotkey(Action<IntPtr> onPress)
+        internal TypingHotkey(Action<TypingTarget> onRelease)
         {
-            this.onPress = onPress;
+            this.onRelease = onRelease;
             callback = OnKey;
         }
 
@@ -29,41 +30,40 @@ namespace FrackSpellTimers
             Dispose();
             key = selected;
             if (key == Keys.None) return true;
-            ignoreUntilUp = HotkeyCapture.IsDown(key);
+            held = HotkeyCapture.IsDown(key);
             hook = SetWindowsHookEx(KeyboardHook, callback, GetModuleHandle(null), 0);
             return hook != IntPtr.Zero;
         }
 
         private IntPtr OnKey(int code, IntPtr message, IntPtr data)
         {
-            if (code >= 0 && Marshal.ReadInt32(data) == (int)key)
+            if (code == 0 && Marshal.ReadInt32(data) == (int)key)
             {
                 int flags = Marshal.ReadInt32(data, 8);
-                if ((flags & Injected) == 0)
-                {
-                    bool up = (flags & Released) != 0;
-                    if (ignoreUntilUp)
-                    {
-                        if (up) ignoreUntilUp = false;
-                    }
-                    else if (held)
-                    {
-                        if (up) held = false;
-                        return new IntPtr(1);
-                    }
-                    else if (!up && !TextTyping.ModifiersHeld())
-                    {
-                        IntPtr target = TextTyping.Foreground();
-                        if (TextTyping.IsAllowed(target))
-                        {
-                            onPress(target);
-                            held = true;
-                            return new IntPtr(1);
-                        }
-                    }
-                }
+                if ((flags & Injected) == 0 && HandlePhysicalKey((flags & Released) != 0))
+                    return new IntPtr(1);
             }
             return CallNextHookEx(hook, code, message, data);
+        }
+
+        private bool HandlePhysicalKey(bool up)
+        {
+            if (!up)
+            {
+                if (!held)
+                {
+                    held = true;
+                    if (!TextTyping.ModifiersHeld()) target = TypingTarget.Capture();
+                }
+                return target != null;
+            }
+
+            held = false;
+            TypingTarget released = target;
+            target = null;
+            if (released == null) return false;
+            onRelease(released);
+            return true;
         }
 
         public void Dispose()
@@ -72,7 +72,7 @@ namespace FrackSpellTimers
             hook = IntPtr.Zero;
             key = Keys.None;
             held = false;
-            ignoreUntilUp = false;
+            target = null;
         }
 
         private delegate IntPtr HookCallback(int code, IntPtr message, IntPtr data);
@@ -82,27 +82,80 @@ namespace FrackSpellTimers
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
     }
 
+    internal sealed class TypingTarget
+    {
+        private readonly IntPtr window;
+        private readonly IntPtr focus;
+        private readonly uint thread;
+
+        private TypingTarget(IntPtr window, IntPtr focus, uint thread)
+        {
+            this.window = window;
+            this.focus = focus;
+            this.thread = thread;
+        }
+
+        internal static TypingTarget Capture()
+        {
+            IntPtr window = GetForegroundWindow();
+            int pid;
+            if (window == IntPtr.Zero) return null;
+            uint thread = GetWindowThreadProcessId(window, out pid);
+            IntPtr focus = FocusedControl(thread, window);
+            if (focus == IntPtr.Zero) return null;
+            try
+            {
+                using (var process = Process.GetProcessById(pid))
+                    return TextTyping.IsAllowedProcess(process.ProcessName) ? new TypingTarget(window, focus, thread) : null;
+            }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (System.ComponentModel.Win32Exception) { return null; }
+        }
+
+        internal bool IsCurrent()
+        {
+            return GetForegroundWindow() == window && FocusedControl(thread, window) == focus;
+        }
+
+        private static IntPtr FocusedControl(uint thread, IntPtr window)
+        {
+            var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+            return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window
+                ? info.Focus : IntPtr.Zero;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo
+        {
+            internal int Size;
+            internal int Flags;
+            internal IntPtr Active;
+            internal IntPtr Focus;
+            internal IntPtr Capture;
+            internal IntPtr MenuOwner;
+            internal IntPtr MoveSize;
+            internal IntPtr Caret;
+            internal int CaretLeft;
+            internal int CaretTop;
+            internal int CaretRight;
+            internal int CaretBottom;
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
+        [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    }
+
+    internal enum TypingResult { Complete, Unavailable, Interrupted }
+
     internal static class TextTyping
     {
         private const uint KeyEvent = 1;
         private const uint Unicode = 4;
         private const uint KeyUp = 2;
+        private const int CharacterPauseMs = 5;
         private static readonly int InputSize = Marshal.SizeOf(typeof(Input));
-
-        internal static IntPtr Foreground() { return GetForegroundWindow(); }
-
-        internal static bool IsAllowed(IntPtr window)
-        {
-            int pid;
-            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0) return false;
-            try
-            {
-                using (var process = Process.GetProcessById(pid)) return IsAllowedProcess(process.ProcessName);
-            }
-            catch (ArgumentException) { return false; }
-            catch (InvalidOperationException) { return false; }
-            catch (System.ComponentModel.Win32Exception) { return false; }
-        }
 
         internal static bool IsAllowedProcess(string name)
         {
@@ -118,25 +171,37 @@ namespace FrackSpellTimers
                 HotkeyCapture.IsDown(Keys.ShiftKey) || HotkeyCapture.IsDown(Keys.LWin) || HotkeyCapture.IsDown(Keys.RWin);
         }
 
-        internal static bool Type(IntPtr target, string text)
+        internal static TypingResult Type(TypingTarget target, string text)
         {
-            if (Foreground() != target || !IsAllowed(target)) return false;
-            Input[] events = Encode(text);
-            return events.Length != 0 && Foreground() == target && SendInput((uint)events.Length, events, InputSize) == events.Length;
-        }
-
-        internal static Input[] Encode(string text)
-        {
+            if (text.Length == 0) return TypingResult.Unavailable;
             foreach (char character in text)
-                if (char.IsControl(character)) return new Input[0];
+                if (char.IsControl(character)) return TypingResult.Unavailable;
 
-            var events = new Input[text.Length * 2];
+            var events = new Input[2];
             for (int i = 0; i < text.Length; i++)
             {
-                events[i * 2] = UnicodeInput(text[i], Unicode);
-                events[i * 2 + 1] = UnicodeInput(text[i], Unicode | KeyUp);
+                if (i != 0) Thread.Sleep(CharacterPauseMs);
+                if (!target.IsCurrent() || ModifiersHeld())
+                    return i == 0 ? TypingResult.Unavailable : TypingResult.Interrupted;
+
+                Encode(text[i], events);
+                uint sent = SendInput(2, events, InputSize);
+                if (sent == 2) continue;
+                if (sent == 1)
+                {
+                    // Complete the release without sending a second character down.
+                    events[0] = events[1];
+                    SendInput(1, events, InputSize);
+                }
+                return i == 0 && sent == 0 ? TypingResult.Unavailable : TypingResult.Interrupted;
             }
-            return events;
+            return TypingResult.Complete;
+        }
+
+        internal static void Encode(char character, Input[] events)
+        {
+            events[0] = UnicodeInput(character, Unicode);
+            events[1] = UnicodeInput(character, Unicode | KeyUp);
         }
 
         private static Input UnicodeInput(char character, uint flags)
@@ -167,8 +232,6 @@ namespace FrackSpellTimers
             internal UIntPtr Extra;
         }
 
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
         [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [In] Input[] input, int size);
     }
 }

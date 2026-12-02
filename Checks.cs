@@ -59,13 +59,13 @@ namespace FrackSpellTimers
                     CheckVoiceSyntax();
                     log.WriteLine("OK: 6.000 combinaciones habladas de minuto y segundo, aliases y frases de ejemplo.");
                     CheckTyping();
-                    log.WriteLine("OK: lote de teclado Unicode sin teclas de control y exclusión de LoL.");
+                    log.WriteLine("OK: secuencia de teclado Unicode con números repetidos y exclusión de LoL.");
 
                     CheckHotkeys();
                     log.WriteLine("OK: letras, números, teclado numérico, modificadores y teclas de función.");
 
-                    using (var window = new TimerWindow()) { window.CreateControl(); }
-                    log.WriteLine("OK: ventana de Windows inicializada.");
+                    CheckWindow();
+                    log.WriteLine("OK: ventana de Windows y separación del selector de Teleport.");
                     CheckMedia(log);
 
                     var clock = Stopwatch.StartNew();
@@ -258,21 +258,44 @@ namespace FrackSpellTimers
             if (!TextTyping.IsAllowedProcess("Discord") || !TextTyping.IsAllowedProcess("WhatsApp") ||
                 TextTyping.IsAllowedProcess("League of Legends") || TextTyping.IsAllowedProcess("LeagueClientUx") || TextTyping.IsAllowedProcess("Riot Client"))
                 throw new InvalidOperationException("El filtro de ventanas de escritura no es correcto.");
-            if (Marshal.SizeOf(typeof(TextTyping.Input)) != 40 || TextTyping.Encode("texto\r\n").Length != 0)
-                throw new InvalidOperationException("El lote incluye teclas de control o no tiene el tamaño de INPUT x64.");
+            if (Marshal.SizeOf(typeof(TextTyping.Input)) != 40 ||
+                TextTyping.Type(null, "18:22jg\r\n") != TypingResult.Unavailable)
+                throw new InvalidOperationException("Se aceptaron teclas de control o el tamaño de INPUT x64 es incorrecto.");
 
             var timings = new ActiveTimings();
             Track(timings, "13:22 jungla", 0);
             Track(timings, "15:30 mid", 1);
+            Track(timings, "16:55 adc", 2);
             string text = timings.TextAt(TimeSpan.FromSeconds(1102));
-            Equal(text, "20:30mid");
-            Equal(timings.Text, "18:22jg, 20:30mid");
-            var events = TextTyping.Encode(text);
-            if (events.Length != text.Length * 2) throw new InvalidOperationException("El lote perdió caracteres.");
-            for (int i = 0; i < events.Length; i++)
-                if (events[i].Type != 1 || events[i].Payload.Key.VirtualKey != 0 || events[i].Payload.Key.Scan != text[i / 2] ||
-                    events[i].Payload.Key.Flags != (i % 2 == 0 ? 4u : 6u))
-                    throw new InvalidOperationException("El lote cambió el texto o incluyó una tecla física.");
+            Equal(text, "20:30mid, 21:55adc");
+            Equal(timings.Text, "18:22jg, 20:30mid, 21:55adc");
+            var events = new TextTyping.Input[2];
+            foreach (char character in text)
+            {
+                TextTyping.Encode(character, events);
+                for (int i = 0; i < events.Length; i++)
+                    if (events[i].Type != 1 || events[i].Payload.Key.VirtualKey != 0 ||
+                        events[i].Payload.Key.Scan != character || events[i].Payload.Key.Flags != (i == 0 ? 4u : 6u))
+                        throw new InvalidOperationException("La secuencia alteró un carácter o incluyó una tecla física.");
+            }
+        }
+
+        private static void CheckWindow()
+        {
+            using (var window = new TimerWindow())
+            {
+                window.CreateControl();
+                Control label = null;
+                Control selector = null;
+                foreach (Control control in window.Controls)
+                {
+                    if (control is Label && control.Text == "Teleport de top") label = control;
+                    if (control is ChoiceField && control.AccessibleName == "Teleport de top") selector = control;
+                }
+                if (label == null || selector == null || label.Right >= selector.Left ||
+                    label.GetPreferredSize(System.Drawing.Size.Empty).Width > label.Width)
+                    throw new InvalidOperationException("El rótulo y el selector de Teleport se superponen.");
+            }
         }
 
         private static void CheckHotkeys()

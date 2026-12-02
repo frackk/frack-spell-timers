@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8 — 2026-12-02
+
+- El atajo de escritura se ejecuta al soltar la tecla. Cada carácter tiene su propia pulsación y liberación, con una pausa breve para que el campo de texto lo procese.
+- Se evita superponer dos escrituras y se avisa si cambia el foco antes de terminar.
+- El rótulo de Teleport de top y el selector quedan alineados y separados.
+
 ## v0.7 · 2026-12-02
 
 - Se corrigió el dictado de tiempos completos. Acepta números enteros y dígitos separados, alias como «de carry» y variantes con «con» o «y».
