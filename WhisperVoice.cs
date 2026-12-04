@@ -1,0 +1,126 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace FrackSpellTimers
+{
+    internal interface ICommandVoice : IDisposable
+    {
+        string Status { get; }
+        Command Recognize(byte[] audio, ChampionLineup lineup, TimeSpan? gameTime);
+    }
+
+    internal sealed class WhisperVoice : ICommandVoice
+    {
+        private readonly string directory;
+        private readonly CancellationToken stop;
+        public string Status { get; private set; }
+
+        internal WhisperVoice(string directory, CancellationToken stop)
+        {
+            this.directory = directory;
+            this.stop = stop;
+        }
+
+        public Command Recognize(byte[] audio, ChampionLineup lineup, TimeSpan? gameTime)
+        {
+            byte[] speech = SpeechAudio.Prepare(audio);
+            if (speech.Length == 0)
+            {
+                Status = "La señal del micrófono fue demasiado baja.";
+                return null;
+            }
+            string transcript = Transcribe(speech, lineup);
+            Command command;
+            if (VoiceSyntax.TryParse(transcript, lineup, out command))
+            {
+                Status = transcript;
+                return command;
+            }
+            Status = transcript.Length == 0 ? "Whisper no encontró voz en la grabación." :
+                "Revisá el dictado: «" + transcript + "».";
+            return null;
+        }
+
+        private string Transcribe(byte[] pcm, ChampionLineup lineup)
+        {
+            stop.ThrowIfCancellationRequested();
+            string names = lineup == null ? "" : string.Join(", ", lineup.Champions.Select(c =>
+                Regex.Replace(c.Name, @"[^\p{L}\p{N} '-]", "")));
+            var start = new ProcessStartInfo
+            {
+                FileName = Path.Combine(directory, "whisper-cli.exe"),
+                WorkingDirectory = directory,
+                Arguments = "-m " + WhisperFiles.Model + " -l es -ng -t " + Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2)) +
+                    // Keep the stdout segment callback enabled for stdin audio. No output file is requested.
+                    " -bs 3 -nf -np -nt -of transcripcion -f - --prompt \"League of Legends. Top, jungla, mid, ADC, support. " + names + "\"",
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8
+            };
+            using (var process = Process.Start(start))
+            using (stop.Register(() => StopProcess(process)))
+            {
+                try
+                {
+                    try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+                    catch (InvalidOperationException) { }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    var text = process.StandardOutput.ReadToEndAsync();
+                    var errors = process.StandardError.ReadToEndAsync();
+                    var input = Task.Run(() =>
+                    {
+                        using (var pipe = process.StandardInput.BaseStream) WriteWave(pipe, pcm);
+                    });
+                    if (!process.WaitForExit(60000))
+                    {
+                        StopProcess(process);
+                        throw new TimeoutException("Whisper tardó demasiado en responder.");
+                    }
+                    stop.ThrowIfCancellationRequested();
+                    Task.WaitAll(text, errors);
+                    try { input.GetAwaiter().GetResult(); }
+                    catch (IOException) { if (process.ExitCode == 0) throw; }
+                    if (process.ExitCode != 0) throw new InvalidOperationException("Whisper no pudo procesar el audio (código " + process.ExitCode + ").");
+                    return Regex.Replace(text.Result.Trim(), @"\s+", " ");
+                }
+                finally { StopProcess(process); }
+            }
+        }
+
+        private static void StopProcess(Process process)
+        {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+
+        internal static void WriteWave(Stream output, byte[] pcm)
+        {
+            int length = Math.Max(pcm.Length, Microphone.SampleRate * 2 * 12 / 10);
+            using (var writer = new BinaryWriter(output, Encoding.ASCII, true))
+            {
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + length);
+                writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+                writer.Write(16);
+                writer.Write((short)1);
+                writer.Write((short)1);
+                writer.Write(Microphone.SampleRate);
+                writer.Write(Microphone.SampleRate * 2);
+                writer.Write((short)2);
+                writer.Write((short)16);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write(length);
+                writer.Write(pcm);
+                if (length > pcm.Length) writer.Write(new byte[length - pcm.Length]);
+            }
+        }
+
+        public void Dispose() { }
+    }
+}

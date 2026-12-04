@@ -62,6 +62,16 @@ namespace FrackSpellTimers
                     log.WriteLine("OK: señal PCM suave, saturación, márgenes de audio y resolución de lecturas dudosas.");
                     log.WriteLine("OK: 6.000 tiempos con cardinales, dígitos y orden invertido.");
                     ChampionLineup lineup = CheckLineup();
+                    var rivals = DictationLineup();
+                    CheckChampion("Nidalee, ocho veintidós.", rivals, "jg", "13:22jg", 8, 22);
+                    CheckChampion("8:15, Malzahar.", rivals, "supp", "13:15supp", 8, 15);
+                    CheckChampion("Sup ocho quince support", rivals, "supp", "13:15supp", 8, 15);
+                    CheckChampion("Malzahar veintiocho quince", rivals, "supp", "33:15supp", 28, 15);
+                    CheckChampion("tres diez sup", rivals, "supp", "08:10supp", 3, 10);
+                    Command conflict;
+                    if (VoiceSyntax.TryParse("jungla ocho quince support", rivals, out conflict))
+                        throw new InvalidOperationException("Se aceptaron dos roles en conflicto.");
+                    log.WriteLine("OK: transcripción hasta lista activa, puntuación y roles repetidos.");
                     log.WriteLine("OK: posiciones rivales, nombres de campeones, compañeros excluidos y roles incompletos.");
                     CheckTyping();
                     log.WriteLine("OK: timings completos con teclas del teclado activo, con y sin Bloq Mayús.");
@@ -351,6 +361,42 @@ namespace FrackSpellTimers
                     }
                 }
                 log.WriteLine("Audio en español con {0}, velocidad normal y rápida: {1}/{2} correctos.", speaker.VoiceInfo.Name, passed, total);
+            }
+        }
+
+        private static ChampionLineup DictationLineup()
+        {
+            return ReadLineup(new[] {
+                Player("Fran#TEST", "ORDER", "TOP", "Ashe", "Ashe"),
+                Player("JG#TEST", "CHAOS", "JUNGLE", "Nidalee", "Nidalee"),
+                Player("Sup#TEST", "CHAOS", "UTILITY", "Malzahar", "Malzahar")
+            }, "Fran#TEST");
+        }
+
+        internal static int CheckDictation(string folder, string report)
+        {
+            using (var log = File.CreateText(report))
+            {
+                try
+                {
+                    var token = System.Threading.CancellationToken.None;
+                    var engine = new WhisperVoice(WhisperFiles.Prepare(log.WriteLine, token), token);
+                    var rivals = DictationLineup();
+                    int failed = 0;
+                    foreach (string speed in new[] { "normal", "rapido" })
+                    foreach (string test in new[] { "08-15-supp", "28-15-supp", "03-10-supp", "08-22-jg" })
+                    {
+                        var fields = test.Split('-');
+                        string name = speed + "-" + test;
+                        var result = engine.Recognize(File.ReadAllBytes(Path.Combine(folder, name + ".pcm")), rivals, null);
+                        bool ok = result != null && result.Minute == int.Parse(fields[0]) && result.Second == int.Parse(fields[1])
+                            && result.Role == fields[2] && result.Spell == "flash";
+                        if (!ok) failed++;
+                        log.WriteLine("{0} {1}: {2}", ok ? "OK" : "ERROR", name, engine.Status);
+                    }
+                    return failed == 0 ? 0 : 1;
+                }
+                catch (Exception error) { log.WriteLine(error); return 1; }
             }
         }
 

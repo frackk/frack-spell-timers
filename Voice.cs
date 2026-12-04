@@ -10,7 +10,7 @@ using System.Speech.Recognition.SrgsGrammar;
 
 namespace FrackSpellTimers
 {
-    internal sealed class Voice : IDisposable
+    internal sealed class Voice : ICommandVoice
     {
         private readonly SpeechRecognitionEngine engine;
         private readonly CultureInfo culture;
@@ -20,7 +20,7 @@ namespace FrackSpellTimers
         private DictationGrammar dictation;
         private bool triedDictation;
 
-        internal string Status { get; private set; }
+        public string Status { get; private set; }
 
         internal Voice()
         {
@@ -49,7 +49,7 @@ namespace FrackSpellTimers
             }
         }
 
-        internal Command Recognize(byte[] audio, ChampionLineup lineup, TimeSpan? gameTime = null)
+        public Command Recognize(byte[] audio, ChampionLineup lineup, TimeSpan? gameTime = null)
         {
             audio = SpeechAudio.Prepare(audio);
             if (audio.Length == 0)

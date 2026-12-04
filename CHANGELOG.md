@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12 · 2026-12-04
+
+- Dictado local con Whisper multilingüe. Se descarga y verifica al primer inicio y recibe los nombres de los rivales de esa partida.
+- Los comandos válidos se calculan directamente desde la transcripción. Se admiten signos de puntuación y el mismo rol repetido a ambos lados del tiempo.
+
 ## v0.11 — 2026-12-04
 
 - El micrófono queda preparado entre pulsaciones. Cada dictado se procesa en orden, incluso si el siguiente empieza antes de que termine el reconocimiento anterior.

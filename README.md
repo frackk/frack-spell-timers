@@ -29,7 +29,7 @@ Una entrada para el mismo rol y hechizo reemplaza la anterior si corresponde a u
 
 **Escribir · Asignar** permite elegir un segundo atajo. Abrí el chat o enfocá el campo de texto, pulsá la tecla y soltala. La lista vigente se escribe con el teclado activo de Windows y queda como borrador. El atajo conserva el portapapeles, y vos decidís cuándo enviar. Si ya habías asignado la segunda tecla, se conserva.
 
-La aplicación usa el micrófono predeterminado y el reconocimiento local de Windows en español. Si Windows no encuentra el reconocedor, revisá el paquete de voz en **Configuración → Hora e idioma → Idioma y región**. La entrada escrita sigue disponible.
+La primera vez, esperá a que aparezca **Whisper listo para escuchar**. Se descargan el motor y un modelo multilingüe de 190 MB. En los siguientes inicios se reutilizan. El audio del micrófono se procesa en la PC al soltar la tecla. Si se interrumpe la descarga, reabrí la aplicación con conexión para reintentar. La entrada manual sigue disponible.
 
 ## Compilar
 

@@ -1,0 +1,44 @@
+name: Prueba de dictado
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng ffmpeg
+          mkdir audio
+          while IFS='|' read -r sample phrase; do
+            for speed in normal rapido; do
+              rate=165
+              if [ "$speed" = rapido ]; then rate=215; fi
+              espeak-ng -v es-419 -s "$rate" -w /tmp/voz.wav "$phrase"
+              ffmpeg -v error -i /tmp/voz.wav -ac 1 -ar 16000 -f s16le "audio/$speed-$sample.pcm"
+            done
+          done <<'CASES'
+          08-15-supp|ocho quince Malzahar
+          28-15-supp|veintiocho quince support
+          03-10-supp|tres diez sup
+          08-22-jg|Nidalee ocho veintidós
+          CASES
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muestras
+          path: audio/*.pcm
+  dictado:
+    needs: audio
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: muestras
+          path: audio
+      - shell: pwsh
+        run: |
+          ./Build.ps1
+          $run = Start-Process ./bin/FrackSpellTimers.exe -ArgumentList '--check-voice audio dictado.txt' -WorkingDirectory $PWD -PassThru -Wait
+          Get-Content dictado.txt -Encoding utf8
+          exit $run.ExitCode

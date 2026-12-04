@@ -15,6 +15,7 @@ namespace FrackSpellTimers
         {
             if (args.Length == 2 && args[0] == "--check") return Checks.Run(args[1]);
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            if (args.Length == 3 && args[0] == "--check-voice") return Checks.CheckDictation(args[1], args[2]);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TimerWindow());
@@ -57,7 +58,8 @@ namespace FrackSpellTimers
         private bool captureTypeKey;
         private Keys hotkey = LoadHotkey(SettingsFile, Keys.F8);
         private Keys typeKey = LoadHotkey(TypeSettingsFile, Keys.None);
-        private Voice voice;
+        private ICommandVoice voice;
+        private readonly System.Threading.CancellationTokenSource voiceStop = new System.Threading.CancellationTokenSource();
         private Microphone recording;
         private bool keyWasDown;
         private readonly Timer releaseTail = new Timer { Interval = 170 };
@@ -187,7 +189,12 @@ namespace FrackSpellTimers
             status.Text = "Preparando el reconocimiento de voz…";
             try
             {
-                Voice result = await Task.Run(() => new Voice());
+                IProgress<string> progress = new Progress<string>(message =>
+                {
+                    if (!IsDisposed && !Disposing && voice == null) status.Text = message;
+                });
+                var stop = voiceStop.Token;
+                ICommandVoice result = await Task.Run(() => new WhisperVoice(WhisperFiles.Prepare(progress.Report, stop), stop));
                 if (IsDisposed)
                 {
                     result.Dispose();
@@ -198,11 +205,11 @@ namespace FrackSpellTimers
                 keyboard.Start();
                 try { recording = new Microphone(); }
                 catch (InvalidOperationException) { /* Se vuelve a abrir al pulsar si cambia el dispositivo. */ }
-                status.Text = "Listo para escuchar.";
+                status.Text = "Whisper listo para escuchar.";
             }
             catch (Exception error)
             {
-                if (!IsDisposed) status.Text = error.Message;
+                if (!IsDisposed && !Disposing) status.Text = "Voz sin preparar. Reabrí para reintentar. " + error.Message;
             }
         }
 
@@ -612,6 +619,7 @@ namespace FrackSpellTimers
         {
             if (disposing)
             {
+                voiceStop.Cancel();
                 keyboard.Dispose();
                 expiration.Dispose();
                 sync.Dispose();

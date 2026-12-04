@@ -44,7 +44,7 @@ namespace FrackSpellTimers
         {
             command = null;
             if (string.IsNullOrWhiteSpace(input)) return false;
-            string text = Command.Normalize(input.Trim().TrimEnd('.', ',', '!', '?'));
+            string text = Command.Normalize(Regex.Replace(input, @"(?<!\d)[.,]|[.,](?!\d)|[;!?¡¿…«»“”""]", " "));
             if (TryOrder(text, lineup, true, out command)) return true;
             for (int split = text.LastIndexOf(' '); split > 0; split = text.LastIndexOf(' ', split - 1))
             {
@@ -65,6 +65,22 @@ namespace FrackSpellTimers
                 string last = text.Substring(split + 1);
                 if (TryParts(first, last, lineup, allowAttachedSpell, out command) ||
                     TryParts(last, first, lineup, allowAttachedSpell, out command)) return true;
+            }
+            // Al repetir el objetivo, ambos extremos deben identificar el mismo rol.
+            for (int left = text.IndexOf(' '); left > 0; left = text.IndexOf(' ', left + 1))
+            {
+                string role = FindRole(text.Substring(0, left), lineup);
+                if (role == null) continue;
+                for (int right = text.LastIndexOf(' '); right > left; right = text.LastIndexOf(' ', right - 1))
+                {
+                    int minute, second;
+                    if (FindRole(text.Substring(right + 1), lineup) == role &&
+                        TryTime(text.Substring(left + 1, right - left - 1), out minute, out second))
+                    {
+                        command = new Command(minute, second, role, "flash");
+                        return true;
+                    }
+                }
             }
             command = null;
             return false;
