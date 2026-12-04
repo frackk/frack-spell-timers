@@ -30,7 +30,7 @@ namespace FrackSpellTimers
             { "jg", new[] { "jungla", "jungle", "jungler", "yungler", "yungla", "yangle", "jg", "jota ge" } },
             { "mid", new[] { "mid", "mit", "mid lane", "mid lein", "medio", "central" } },
             { "adc", new[] { "adc", "a de ce", "a de se", "ad carry", "a de carry", "a de carri", "a de kerri", "de carry", "de carri", "carry", "carri", "kerri", "bot", "bot lane", "tirador" } },
-            { "supp", new[] { "support", "soporte", "suport", "sup", "supp", "sap", "apoyo", "saport" } }
+            { "supp", new[] { "support", "soporte", "suport", "sup", "supp", "sub", "sap", "apoyo", "saport" } }
         };
 
         internal static readonly Dictionary<string, string[]> Spells = new Dictionary<string, string[]>

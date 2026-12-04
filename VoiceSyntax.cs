@@ -168,7 +168,7 @@ namespace FrackSpellTimers
             return number < limit;
         }
 
-        private static string Cardinal(int value)
+        internal static string Cardinal(int value)
         {
             if (value < Small.Length) return Small[value];
             string tens = Tens[value / 10 - 3];

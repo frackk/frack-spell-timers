@@ -50,6 +50,18 @@ namespace FrackSpellTimers
         private string Transcribe(byte[] pcm, ChampionLineup lineup)
         {
             stop.ThrowIfCancellationRequested();
+            string grammar = "dictado-" + Guid.NewGuid().ToString("N") + ".gbnf";
+            string path = Path.Combine(directory, grammar);
+            try
+            {
+                File.WriteAllText(path, WhisperGrammar.Build(lineup), new UTF8Encoding(false));
+                return Run(pcm, lineup, grammar);
+            }
+            finally { File.Delete(path); }
+        }
+
+        private string Run(byte[] pcm, ChampionLineup lineup, string grammar)
+        {
             string names = lineup == null ? "" : string.Join(", ", lineup.Champions.Select(c =>
                 Regex.Replace(c.Name, @"[^\p{L}\p{N} '-]", "")));
             var start = new ProcessStartInfo
@@ -58,7 +70,9 @@ namespace FrackSpellTimers
                 WorkingDirectory = directory,
                 Arguments = "-m " + WhisperFiles.Model + " -l es -ng -t " + Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2)) +
                     // Keep the stdout segment callback enabled for stdin audio. No output file is requested.
-                    " -bs 3 -nf -np -nt -of transcripcion -f - --prompt \"League of Legends. Top, jungla, mid, ADC, support. " + names + "\"",
+                    " -bs 4 -nf -np -nt -of transcripcion -f - --grammar " + grammar +
+                    " --grammar-rule comando --grammar-penalty 5 --prompt \"Tiempos de partida en español. Doce treinta jungla. " +
+                    "Mid siete cuarenta. Top, jungla, mid, ADC, sup, support. " + names + "\"",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8
             };

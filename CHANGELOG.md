@@ -3,7 +3,7 @@
 ## 0.12 · 2026-12-04
 
 - Dictado local con Whisper multilingüe. Se descarga y verifica al primer inicio y recibe los nombres de los rivales de esa partida.
-- Los comandos válidos se calculan directamente desde la transcripción. Se admiten signos de puntuación y el mismo rol repetido a ambos lados del tiempo.
+- Los comandos válidos se calculan directamente desde la transcripción. El motor prioriza números, roles, hechizos y los campeones presentes durante la transcripción. Se admiten signos de puntuación y el mismo rol repetido a ambos lados del tiempo.
 
 ## v0.11 — 2026-12-04
 
