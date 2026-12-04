@@ -60,7 +60,8 @@ namespace FrackSpellTimers
         private Voice voice;
         private Microphone recording;
         private bool keyWasDown;
-        private bool decoding;
+        private readonly Timer releaseTail = new Timer { Interval = 170 };
+        private Task decodeQueue = Task.FromResult(0);
         private bool typing;
         private bool clipboardPending;
         private bool syncPending;
@@ -168,6 +169,7 @@ namespace FrackSpellTimers
             }
 
             keyboard.Tick += CheckKey;
+            releaseTail.Tick += (sender, args) => FinishCapture();
             expiration.Tick += (sender, args) => RefreshExpirations();
             sync.Tick += ReadLiveClock;
             Shown += LoadVoice;
@@ -194,6 +196,8 @@ namespace FrackSpellTimers
                 voice = result;
                 keyWasDown = HotkeyCapture.IsDown(hotkey);
                 keyboard.Start();
+                try { recording = new Microphone(); }
+                catch (InvalidOperationException) { /* Se vuelve a abrir al pulsar si cambia el dispositivo. */ }
                 status.Text = "Listo para escuchar.";
             }
             catch (Exception error)
@@ -202,7 +206,7 @@ namespace FrackSpellTimers
             }
         }
 
-        private async void CheckKey(object sender, EventArgs args)
+        private void CheckKey(object sender, EventArgs args)
         {
             if (hotkeyCapture != null)
             {
@@ -215,69 +219,78 @@ namespace FrackSpellTimers
             bool down = HotkeyCapture.IsDown(hotkey);
             if (down == keyWasDown) return;
             keyWasDown = down;
-            if (decoding) return;
-
-            if (down)
+            if (!down)
             {
-                try
-                {
-                    recording = new Microphone();
-                    Feedback.Listening();
-                    status.Text = "Escuchando…";
-                }
-                catch (InvalidOperationException error) { status.Text = error.Message; }
+                if (recording != null && recording.Active) releaseTail.Start();
                 return;
             }
 
-            if (recording == null) return;
-            decoding = true;
-            Voice currentVoice = voice;
-            TimeSpan reportedAt = clock.Elapsed;
-            int currentSession = session;
-            int selectedHaste = (int)haste.Value;
-            Teleport selectedTeleport = (Teleport)teleport.SelectedIndex;
-            int selectedLevel = (int)level.Value;
+            if (releaseTail.Enabled) FinishCapture();
             try
             {
-                byte[] audio;
-                using (var captured = recording)
-                {
-                    recording = null;
-                    // Conserva la última sílaba si se suelta la tecla al terminar de hablar.
-                    await Task.Delay(140);
-                    if (IsDisposed || currentSession != session) return;
-                    audio = captured.Finish();
-                }
+                if (recording == null) recording = new Microphone();
+                recording.Start();
+                Feedback.Listening();
+                status.Text = "Escuchando.";
+            }
+            catch (InvalidOperationException error)
+            {
+                CloseMicrophone();
+                status.Text = error.Message;
+            }
+        }
+
+        private void FinishCapture()
+        {
+            releaseTail.Stop();
+            if (recording == null || !recording.Active) return;
+            try
+            {
+                byte[] audio = recording.Finish();
                 if (audio.Length >= Microphone.Capacity)
                 {
                     status.Text = "Usá una frase de menos de 8 segundos.";
                     return;
                 }
-                if (audio.Length < Microphone.SampleRate / 3)
-                {
-                    status.Text = "Mantené la tecla mientras decís la frase.";
-                    return;
-                }
+                TimeSpan? gameTime = liveConnected ? matchClock.Confirmed(clock.Elapsed) : null;
+                decodeQueue = DecodeAfter(decodeQueue, audio, lineup, gameTime, session, clock.Elapsed,
+                    (int)haste.Value, (Teleport)teleport.SelectedIndex, (int)level.Value);
+            }
+            catch (InvalidOperationException error)
+            {
+                CloseMicrophone();
+                status.Text = error.Message;
+            }
+        }
 
-                status.Text = "Reconociendo…";
-                ChampionLineup recognizedLineup = lineup;
-                Command command = await Task.Run(() => currentVoice.Recognize(audio, recognizedLineup));
-                if (IsDisposed || currentSession != session) return;
-                if (command == null) status.Text = string.IsNullOrWhiteSpace(currentVoice.LastHeard)
-                    ? "No entendí la frase. Probá otra vez."
-                    : "No entendí: «" + currentVoice.LastHeard + "».";
-                else Report(command, reportedAt, selectedHaste, selectedTeleport, selectedLevel);
+        private async Task DecodeAfter(Task previous, byte[] audio, ChampionLineup rivals, TimeSpan? gameTime,
+            int captureSession, TimeSpan reportedAt, int selectedHaste, Teleport selectedTeleport, int selectedLevel)
+        {
+            try
+            {
+                await previous;
+                if (IsDisposed || Disposing || captureSession != session) return;
+                status.Text = "Reconociendo.";
+                Command command = await Task.Run(() => voice.Recognize(audio, rivals, gameTime));
+                if (IsDisposed || Disposing || captureSession != session) return;
+                if (command != null)
+                {
+                    Report(command, reportedAt, selectedHaste, selectedTeleport, selectedLevel);
+                    status.Text = MatchClock.Format(command.UsedAt) + " " + command.Role + " " + command.Spell + " · " + status.Text;
+                }
+                else status.Text = voice.Status;
             }
             catch (Exception error)
             {
-                if (!IsDisposed && currentSession == session) status.Text = error.Message;
+                if (!IsDisposed && !Disposing && captureSession == session) status.Text = error.Message;
             }
-            finally
-            {
-                recording = null;
-                decoding = false;
-                if (IsDisposed) currentVoice.Dispose();
-            }
+        }
+
+        private void CloseMicrophone()
+        {
+            releaseTail.Stop();
+            if (recording != null) recording.Dispose();
+            recording = null;
         }
 
         private void CalculateManual()
@@ -348,11 +361,7 @@ namespace FrackSpellTimers
         private void ClearTimings(bool notify = true)
         {
             session++;
-            if (recording != null)
-            {
-                recording.Dispose();
-                recording = null;
-            }
+            if (recording != null && recording.Active) CloseMicrophone();
             timings.Clear();
             output.Clear();
             RefreshRoleCards(matchClock.Current(clock.Elapsed));
@@ -528,8 +537,7 @@ namespace FrackSpellTimers
             }
 
             typingHotkey.SetKey(Keys.None);
-            if (recording != null) recording.Dispose();
-            recording = null;
+            CloseMicrophone();
             hotkeyCapture = new HotkeyCapture();
             captureTypeKey = forTyping;
             keyboard.Start();
@@ -609,8 +617,13 @@ namespace FrackSpellTimers
                 sync.Dispose();
                 typingHotkey.Dispose();
                 roleToolTip.Dispose();
-                if (recording != null) recording.Dispose();
-                if (voice != null && !decoding) voice.Dispose();
+                CloseMicrophone();
+                releaseTail.Dispose();
+                if (voice != null)
+                {
+                    if (decodeQueue.IsCompleted) voice.Dispose();
+                    else decodeQueue.ContinueWith(done => voice.Dispose(), TaskScheduler.Default);
+                }
             }
             base.Dispose(disposing);
         }

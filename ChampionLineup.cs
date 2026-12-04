@@ -29,16 +29,76 @@ namespace FrackSpellTimers
         private const string NamePrefix = "game_character_displayname_";
         private static readonly Dictionary<string, string[]> ExtraNames = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            { "Caitlyn", new[] { "caitlin", "keitlin", "cait" } },
+            { "Caitlyn", new[] { "caitlin", "keitlin", "cait", "keit" } },
             { "Renekton", new[] { "renek" } },
             { "MonkeyKing", new[] { "wukong", "wu kong" } },
             { "Nunu", new[] { "nunu", "nunu y willump", "nunu and willump" } },
             { "Chogath", new[] { "cho", "cho gat" } },
+            { "Aatrox", new[] { "atrox", "aatroks" } },
+            { "Aphelios", new[] { "afelios" } },
+            { "Ashe", new[] { "ash", "asheh" } },
+            { "Belveth", new[] { "bel vet" } },
+            { "Blitzcrank", new[] { "blitz", "blits", "blits crank" } },
+            { "Briar", new[] { "braiar" } },
+            { "Cassiopeia", new[] { "casio", "casiopea" } },
+            { "DrMundo", new[] { "mundo", "doctor mundo" } },
+            { "Draven", new[] { "dreiven" } },
+            { "Ekko", new[] { "eco" } },
+            { "Ezreal", new[] { "ez", "esreal", "ezrial" } },
+            { "Fiddlesticks", new[] { "fiddle", "fidel", "fidel stiks" } },
+            { "Gangplank", new[] { "gang plank", "ge pe" } },
+            { "Graves", new[] { "greivs" } },
+            { "Hecarim", new[] { "heca" } },
+            { "Hwei", new[] { "huei", "wei" } },
+            { "Ivern", new[] { "aivern" } },
+            { "JarvanIV", new[] { "jarvan", "yarvan", "jarvan cuarto" } },
+            { "Jayce", new[] { "yeis", "yais" } },
+            { "Jhin", new[] { "yin", "jin" } },
+            { "Jinx", new[] { "yinx", "yinks" } },
+            { "Kaisa", new[] { "caisa", "kai sa" } },
+            { "Kayn", new[] { "kein", "kain" } },
+            { "Khazix", new[] { "kha", "ka siks", "ka six", "kaziks" } },
+            { "KSante", new[] { "kasante", "que sante" } },
+            { "Leblanc", new[] { "le blan", "le blanc" } },
+            { "LeeSin", new[] { "li sin", "lisín", "lee" } },
+            { "Lucian", new[] { "lushian", "lushan" } },
+            { "Lux", new[] { "luks" } },
+            { "Malphite", new[] { "malfit", "malfait" } },
+            { "Malzahar", new[] { "malza" } },
+            { "MasterYi", new[] { "maestro yi", "master yi", "yi" } },
+            { "MissFortune", new[] { "mis fortun", "eme efe" } },
+            { "Mordekaiser", new[] { "morde", "mordekaiser" } },
+            { "Morgana", new[] { "morga" } },
+            { "Nautilus", new[] { "nauti", "naut" } },
+            { "Nocturne", new[] { "nocturn" } },
+            { "Pantheon", new[] { "panteon" } },
+            { "Pyke", new[] { "paik" } },
+            { "Qiyana", new[] { "kiana" } },
+            { "Ryze", new[] { "rais", "raiz" } },
+            { "Smolder", new[] { "esmolder" } },
+            { "Swain", new[] { "suein" } },
+            { "Sylas", new[] { "sailas", "silas" } },
+            { "Syndra", new[] { "sindra" } },
+            { "TahmKench", new[] { "tam kench", "tam" } },
+            { "Thresh", new[] { "tresh", "tresch" } },
+            { "Tristana", new[] { "trist" } },
+            { "TwistedFate", new[] { "tuisted feit", "te efe" } },
+            { "Twitch", new[] { "tuich" } },
+            { "Vayne", new[] { "vein", "bein" } },
+            { "Veigar", new[] { "veigar", "vaigar" } },
+            { "Vi", new[] { "vai" } },
+            { "Warwick", new[] { "warwik", "uarwik" } },
+            { "Xayah", new[] { "saya", "zaya" } },
+            { "Xerath", new[] { "serat" } },
+            { "XinZhao", new[] { "sin sao", "xin", "sin chao" } },
+            { "Yasuo", new[] { "yasuo", "yasúo" } },
+            { "Ziggs", new[] { "sigs" } },
         };
 
         internal static readonly ChampionLineup Empty = new ChampionLineup(new EnemyChampion[0]);
         private readonly Dictionary<string, EnemyChampion> roles;
         private readonly Dictionary<string, string> aliases;
+        private readonly Dictionary<string, string> pronunciations = new Dictionary<string, string>(StringComparer.Ordinal);
         internal readonly string Signature;
         internal IEnumerable<string> Aliases { get { return aliases.Where(pair => pair.Value != null).Select(pair => pair.Key); } }
         internal IEnumerable<EnemyChampion> Champions { get { return roles.Values; } }
@@ -53,21 +113,24 @@ namespace FrackSpellTimers
             foreach (var champion in champions)
             {
                 string[] extras;
-                var names = new[] { champion.Name, champion.Id };
+                string spacedId = Regex.Replace(champion.Id, @"(?<=[a-z])(?=[A-Z])", " ");
+                var names = new[] { champion.Name, champion.Id, spacedId };
                 if (ExtraNames.TryGetValue(champion.Id, out extras)) names = names.Concat(extras).ToArray();
                 foreach (string name in names.Select(AliasOf).Where(name => name.Length > 0))
                 {
-                    AddAlias(name, champion.Role);
-                    AddAlias(name.Replace(" ", ""), champion.Role);
+                    AddAlias(aliases, name, champion.Role);
+                    AddAlias(aliases, name.Replace(" ", ""), champion.Role);
+                    string pronunciation = SpokenKey(name);
+                    if (pronunciation.Length >= 4) AddAlias(pronunciations, pronunciation, champion.Role);
                 }
             }
         }
 
-        private void AddAlias(string alias, string role)
+        private static void AddAlias(Dictionary<string, string> index, string alias, string role)
         {
             string previous;
-            if (!aliases.TryGetValue(alias, out previous)) aliases.Add(alias, role);
-            else if (previous != role) aliases[alias] = null;
+            if (!index.TryGetValue(alias, out previous)) index.Add(alias, role);
+            else if (previous != role) index[alias] = null;
         }
 
         internal EnemyChampion ForRole(string role)
@@ -81,7 +144,17 @@ namespace FrackSpellTimers
             string alias = AliasOf(name);
             string role;
             if (aliases.TryGetValue(alias, out role)) return role;
-            return aliases.TryGetValue(alias.Replace(" ", ""), out role) ? role : null;
+            if (aliases.TryGetValue(alias.Replace(" ", ""), out role)) return role;
+            return pronunciations.TryGetValue(SpokenKey(alias), out role) ? role : null;
+        }
+
+        private static string SpokenKey(string alias)
+        {
+            string key = alias.Replace(" ", "").Replace("ph", "f").Replace("ch", "č")
+                .Replace("h", "").Replace("que", "ke").Replace("qui", "ki")
+                .Replace("ce", "se").Replace("ci", "si").Replace("c", "k")
+                .Replace("z", "s").Replace("v", "b").Replace("x", "ks").Replace("ll", "y");
+            return Regex.Replace(key, @"([bdfgklmnprst])\1+", "$1");
         }
 
         private static string AliasOf(string name)

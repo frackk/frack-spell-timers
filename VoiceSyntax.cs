@@ -16,7 +16,8 @@ namespace FrackSpellTimers
             "veintisiete", "veintiocho", "veintinueve"
         };
         private static readonly string[] Tens = { "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa" };
-        internal static readonly string[] Separators = { "minuto con", "minutos con", "con", "y", "minuto", "minutos", "dos puntos" };
+        internal static readonly string[] Separators = { "minuto con", "minutos con", "minuto y", "minutos y", "con", "y", "minuto", "minutos", "dos puntos", "segundo", "segundos" };
+        internal static readonly string[] Prefixes = { "minuto", "minutos", "al minuto" };
         private static readonly Dictionary<string, int> Cardinals = Enumerable.Range(0, 100).ToDictionary(n => Command.Normalize(Cardinal(n)));
 
         internal static string[] NumberForms(int limit)
@@ -28,6 +29,9 @@ namespace FrackSpellTimers
                 forms.Add(Small[i / 10] + " " + Small[i % 10]);
             }
             forms.Add("un");
+            forms.Add("una");
+            for (int i = 21; i < limit; i += 10)
+                forms.Add(i == 21 ? "veintiún" : Tens[i / 10 - 3] + " y un");
             return forms.ToArray();
         }
 
@@ -92,12 +96,13 @@ namespace FrackSpellTimers
 
         private static bool TryTime(string text, out int minute, out int second)
         {
-            text = Regex.Replace(text, @"^minutos?\s+", "");
+            text = Regex.Replace(text, @"^(?:al )?minutos?\s+", "");
             text = Regex.Replace(text, @"\s+segundos?$", "");
             second = 0;
             if (TryNumber(Regex.Replace(text, @"\s+minutos?$", ""), 100, false, out minute)) return true;
 
-            var packed = Regex.Match(text, @"^([0-9]{1,2})([0-5][0-9])$");
+            var packed = Regex.Match(text, @"^([0-9]{1,2})\s*[:.,]\s*([0-5]?[0-9])$");
+            if (!packed.Success) packed = Regex.Match(text, @"^([0-9]{1,2})([0-5][0-9])$");
             if (packed.Success)
             {
                 minute = int.Parse(packed.Groups[1].Value, CultureInfo.InvariantCulture);
@@ -131,7 +136,9 @@ namespace FrackSpellTimers
 
         private static bool TryNumber(string text, int limit, bool allowPair, out int number)
         {
-            if (Cardinals.TryGetValue(text == "un" ? "uno" : text, out number) ||
+            if (text == "una") text = "uno";
+            if (text.EndsWith("un", StringComparison.Ordinal)) text += "o";
+            if (Cardinals.TryGetValue(text, out number) ||
                 (text.Length <= 2 && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number)))
                 return number < limit;
 

@@ -26,11 +26,11 @@ namespace FrackSpellTimers
 
         internal static readonly Dictionary<string, string[]> Roles = new Dictionary<string, string[]>
         {
-            { "top", new[] { "top", "superior" } },
-            { "jg", new[] { "jungla", "jungle", "yungla", "yangle", "jg", "jota ge" } },
-            { "mid", new[] { "mid", "mit", "medio", "central" } },
-            { "adc", new[] { "adc", "a de ce", "ad carry", "a de carry", "a de carri", "de carry", "de carri", "carry", "carri", "bot", "tirador" } },
-            { "supp", new[] { "support", "soporte", "sup", "supp", "apoyo", "saport" } }
+            { "top", new[] { "top", "top lane", "top lein", "superior" } },
+            { "jg", new[] { "jungla", "jungle", "jungler", "yungler", "yungla", "yangle", "jg", "jota ge" } },
+            { "mid", new[] { "mid", "mit", "mid lane", "mid lein", "medio", "central" } },
+            { "adc", new[] { "adc", "a de ce", "a de se", "ad carry", "a de carry", "a de carri", "a de kerri", "de carry", "de carri", "carry", "carri", "kerri", "bot", "bot lane", "tirador" } },
+            { "supp", new[] { "support", "soporte", "suport", "sup", "supp", "sap", "apoyo", "saport" } }
         };
 
         internal static readonly Dictionary<string, string[]> Spells = new Dictionary<string, string[]>

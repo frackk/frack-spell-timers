@@ -57,6 +57,9 @@ namespace FrackSpellTimers
                     CheckLeagueClient();
                     log.WriteLine("OK: conexión local y fases de LoL.");
                     CheckVoiceSyntax();
+                    CheckVoiceAudio();
+                    CheckVoiceChoices();
+                    log.WriteLine("OK: señal PCM suave, saturación, márgenes de audio y resolución de lecturas dudosas.");
                     log.WriteLine("OK: 6.000 tiempos con cardinales, dígitos y orden invertido.");
                     ChampionLineup lineup = CheckLineup();
                     log.WriteLine("OK: posiciones rivales, nombres de campeones, compañeros excluidos y roles incompletos.");
@@ -93,6 +96,7 @@ namespace FrackSpellTimers
                             CheckUtterance(engine.Emulate("a de carry quince veinte"), 15, 20, "adc", "flash");
                             CheckUtterance(engine.Emulate("keitlin quince veinte", lineup), 15, 20, "adc", "flash");
                             CheckUtterance(engine.Emulate("quince veinte renekton", lineup), 15, 20, "top", "flash");
+                            CheckSpokenAudio(engine, lineup, log);
                         }
                         log.WriteLine("OK: comandos de voz emulados con y sin segundos.");
                     }
@@ -260,11 +264,94 @@ namespace FrackSpellTimers
             CheckSpoken("15:20 AD carry", 15, 20, "adc");
             CheckSpoken("AD carry 15:20", 15, 20, "adc");
             CheckSpoken("top 15:20 te pe", 15, 20, "top", "tp");
+            CheckSpoken("tres cuatro jungla", 3, 4, "jg");
+            CheckSpoken("tres minutos y un segundo jungla", 3, 1, "jg");
+            CheckSpoken("al minuto tres cero cuatro mid lein", 3, 4, "mid");
+            CheckSpoken("veintiún minutos y nueve segundos a de se", 21, 9, "adc");
+            CheckSpoken("top 3,04", 3, 4, "top");
+            CheckSpoken("3.11 jungla", 3, 11, "jg");
             Command invalid;
             if (VoiceSyntax.TryParse("once sesenta jungla", out invalid) ||
                 VoiceSyntax.TryParse("once veinte cualquier cosa", out invalid) ||
                 VoiceSyntax.TryParse("top flash 15:20 ignite", out invalid))
                 throw new InvalidOperationException("Se aceptó un dictado inválido.");
+        }
+
+        private static void CheckVoiceAudio()
+        {
+            if (SpeechAudio.Prepare(new byte[32000]).Length != 0)
+                throw new InvalidOperationException("Se aceptó audio en silencio.");
+            foreach (int amplitude in new[] { 120, 1800, 32767 })
+            {
+                var pcm = new byte[Microphone.SampleRate];
+                for (int i = 0; i < pcm.Length / 2; i++)
+                {
+                    short sample = (short)(amplitude * Math.Sin(i * 2 * Math.PI * 440 / Microphone.SampleRate));
+                    pcm[2 * i] = (byte)sample;
+                    pcm[2 * i + 1] = (byte)(sample >> 8);
+                }
+                var processed = SpeechAudio.Prepare(pcm);
+                int start = 2 * SpeechAudio.Lead;
+                if (processed.Length < start + pcm.Length + 2 || processed[start - 1] != 0 || processed[start + pcm.Length] != 0)
+                    throw new InvalidOperationException("Falta margen para el principio o el final de la frase.");
+                int peak = 0;
+                for (int i = start; i < start + pcm.Length; i += 2)
+                    peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(processed, i)));
+                if (peak < amplitude * 0.85 || peak > 32767 || (amplitude < 500 && peak < amplitude * 2))
+                    throw new InvalidOperationException("Se perdió nivel de voz o se recortó la señal.");
+            }
+        }
+
+        private static void CheckVoiceChoices()
+        {
+            var correct = new Command(3, 11, "jg", "flash");
+            var later = new Command(31, 1, "jg", "flash");
+            var choices = new VoiceChoices(null);
+            choices.Add(correct, 0.58f, false);
+            choices.Add(later, 0.60f, false);
+            if (choices.Resolve() != null) throw new InvalidOperationException("Se aceptó un tiempo ambiguo.");
+            choices.Add(correct, 0.56f, true);
+            if (choices.Resolve() != correct) throw new InvalidOperationException("Se ignoró el segundo reconocimiento.");
+            choices = new VoiceChoices(TimeSpan.FromMinutes(4));
+            choices.Add(correct, 0.58f, false);
+            choices.Add(later, 0.60f, false);
+            if (choices.Resolve() != correct) throw new InvalidOperationException("Falló el desempate con el reloj de partida.");
+        }
+
+        private static void CheckSpokenAudio(Voice engine, ChampionLineup lineup, TextWriter log)
+        {
+            using (var synth = new System.Speech.Synthesis.SpeechSynthesizer())
+            {
+                System.Speech.Synthesis.InstalledVoice speaker = null;
+                foreach (var item in synth.GetInstalledVoices())
+                    if (item.Enabled && item.VoiceInfo.Culture.TwoLetterISOLanguageName == "es") { speaker = item; break; }
+                if (speaker == null) { log.WriteLine("Audio de voz pendiente: falta una voz de síntesis en español."); return; }
+                synth.SelectVoice(speaker.VoiceInfo.Name);
+                var format = new System.Speech.AudioFormat.SpeechAudioFormatInfo(Microphone.SampleRate,
+                    System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono);
+                int passed = 0, total = 0;
+                foreach (int rate in new[] { 1, 5 })
+                {
+                    synth.Rate = rate;
+                    foreach (string phrase in new[] { "tres cuatro jungla", "tres once jungla", "quince veinte medio", "keitlin quince veinte", "renekton tres siete" })
+                    {
+                        Command expected;
+                        if (!VoiceSyntax.TryParse(phrase, lineup, out expected)) throw new InvalidOperationException(phrase);
+                        using (var audio = new MemoryStream())
+                        {
+                            synth.SetOutputToAudioStream(audio, format);
+                            synth.Speak(phrase);
+                            synth.SetOutputToNull();
+                            var heard = engine.Recognize(audio.ToArray(), lineup);
+                            total++;
+                            if (heard != null && heard.UsedAt == expected.UsedAt && heard.Role == expected.Role && heard.Spell == expected.Spell)
+                                passed++;
+                            else log.WriteLine("Revisar audio (velocidad {0}): {1}", rate, phrase);
+                        }
+                    }
+                }
+                log.WriteLine("Audio en español con {0}, velocidad normal y rápida: {1}/{2} correctos.", speaker.VoiceInfo.Name, passed, total);
+            }
         }
 
         private static ChampionLineup CheckLineup()
@@ -289,6 +376,7 @@ namespace FrackSpellTimers
             CheckChampion("15:20 Renekton", lineup, "top", "20:20top");
             CheckChampion("renekton quince veinte", lineup, "top", "20:20top");
             CheckChampion("15:20 kha zix", lineup, "jg", "20:20jg");
+            CheckChampion("casics tres once", lineup, "jg", "08:11jg", 3, 11);
             CheckChampion("wu kong 15:20", lineup, "mid", "20:20mid");
             CheckChampion("15:20 nunu and willump", lineup, "supp", "20:20supp");
 
@@ -316,11 +404,11 @@ namespace FrackSpellTimers
                 return ChampionLineup.Read(data, name);
         }
 
-        private static void CheckChampion(string phrase, ChampionLineup lineup, string role, string output)
+        private static void CheckChampion(string phrase, ChampionLineup lineup, string role, string output, int minute = 15, int second = 20)
         {
             Command command;
             if (!VoiceSyntax.TryParse(phrase, lineup, out command)) throw new InvalidOperationException("No se entendió: " + phrase);
-            CheckUtterance(command, 15, 20, role, "flash");
+            CheckUtterance(command, minute, second, role, "flash");
             var timings = new ActiveTimings();
             timings.Report(command, Cooldowns.Calculate(command, 0, Teleport.Auto, 0), TimeSpan.Zero);
             Equal(timings.Text, output);

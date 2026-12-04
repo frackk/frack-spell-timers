@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11 — 2026-12-04
+
+- El micrófono queda preparado entre pulsaciones. Cada dictado se procesa en orden, incluso si el siguiente empieza antes de que termine el reconocimiento anterior.
+- Se ajustó el nivel de los audios bajos y el margen alrededor de cada frase. Los comandos admiten más formas de decir tiempos cortos, posiciones y nombres de campeones.
+- Si quedan dos interpretaciones cercanas se vuelve a evaluar el audio con dictado libre. El reloj de partida ayuda a desempatar minutos que suenan parecidos.
+
 ## v0.10 — 2026-12-02
 
 - Auto LoL muestra los campeones rivales en sus posiciones asignadas y habilita sus nombres para el dictado y la entrada manual.

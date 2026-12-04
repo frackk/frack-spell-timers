@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
+using System.Speech.Recognition.SrgsGrammar;
 
 namespace FrackSpellTimers
 {
@@ -13,12 +15,12 @@ namespace FrackSpellTimers
         private readonly SpeechRecognitionEngine engine;
         private readonly CultureInfo culture;
         private readonly Grammar roleGrammar;
-        private Grammar championGrammar;
+        private readonly List<Grammar> championGrammars = new List<Grammar>();
         private string grammarLineup;
         private DictationGrammar dictation;
         private bool triedDictation;
 
-        internal string LastHeard { get; private set; }
+        internal string Status { get; private set; }
 
         internal Voice()
         {
@@ -34,9 +36,9 @@ namespace FrackSpellTimers
             {
                 engine.InitialSilenceTimeout = TimeSpan.FromSeconds(2);
                 engine.BabbleTimeout = TimeSpan.FromSeconds(2);
-                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(220);
-                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(420);
-                engine.MaxAlternates = 4;
+                engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(650);
+                engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(850);
+                engine.MaxAlternates = 10;
                 roleGrammar = CreateGrammar(culture);
                 engine.LoadGrammar(roleGrammar);
             }
@@ -47,52 +49,75 @@ namespace FrackSpellTimers
             }
         }
 
-        internal Command Recognize(byte[] audio, ChampionLineup lineup)
+        internal Command Recognize(byte[] audio, ChampionLineup lineup, TimeSpan? gameTime = null)
         {
-            LastHeard = null;
-            Grammar grammar = UseLineup(lineup);
-            bool uncertain;
-            Command command = RecognizeAudio(audio, lineup, 0.50f, out uncertain);
-            if (command != null || uncertain || !TryLoadDictation()) return command;
+            audio = SpeechAudio.Prepare(audio);
+            if (audio.Length == 0)
+            {
+                Status = "La señal del micrófono fue demasiado baja.";
+                return null;
+            }
 
-            grammar.Enabled = false;
-            dictation.Enabled = true;
-            try { return RecognizeAudio(audio, lineup, 0.55f, out uncertain); }
+            Status = "No entendí el tiempo y el rol o campeón.";
+            UseLineup(lineup);
+            var choices = new VoiceChoices(gameTime);
+            RecognizeAudio(audio, lineup, choices, false);
+            Command command = choices.Resolve();
+            if (command != null || !TryLoadDictation()) return command;
+
+            roleGrammar.Enabled = false;
+            try
+            {
+                foreach (var grammar in championGrammars) grammar.Enabled = false;
+                dictation.Enabled = true;
+                RecognizeAudio(audio, lineup, choices, true);
+                return choices.Resolve();
+            }
             finally
             {
                 dictation.Enabled = false;
-                grammar.Enabled = true;
+                roleGrammar.Enabled = true;
+                foreach (var grammar in championGrammars) grammar.Enabled = true;
             }
         }
 
-        private Grammar UseLineup(ChampionLineup lineup)
+        private void UseLineup(ChampionLineup lineup)
         {
             string signature = lineup == null ? "" : lineup.Signature;
-            if (signature == grammarLineup) return championGrammar ?? roleGrammar;
-            if (championGrammar != null)
-            {
-                engine.UnloadGrammar(championGrammar);
-                championGrammar = null;
-            }
-            roleGrammar.Enabled = true;
+            if (signature == grammarLineup) return;
+            foreach (var grammar in championGrammars) engine.UnloadGrammar(grammar);
+            championGrammars.Clear();
             grammarLineup = signature;
-            if (signature.Length == 0) return roleGrammar;
+            if (signature.Length == 0) return;
+            string[] allNames = lineup.Aliases.ToArray();
+            if (allNames.Length == 0 || LoadChampionNames(allNames)) return;
+            foreach (var champion in lineup.Champions)
+            {
+                string[] names = lineup.Aliases.Where(alias => lineup.FindRole(alias) == champion.Role).ToArray();
+                if (names.Length == 0) continue;
+                if (!LoadChampionNames(names) && names.Length > 1)
+                    foreach (string alias in names) LoadChampionNames(new[] { alias });
+            }
+        }
+
+        private bool LoadChampionNames(string[] names)
+        {
             try
             {
-                var grammar = CreateGrammar(culture, lineup);
+                var grammar = BuildGrammar(culture, names);
                 engine.LoadGrammar(grammar);
-                championGrammar = grammar;
-                roleGrammar.Enabled = false;
+                championGrammars.Add(grammar);
+                return true;
             }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
+            catch (FormatException) { }
             catch (COMException) { }
-            return championGrammar ?? roleGrammar;
+            return false;
         }
 
-        private Command RecognizeAudio(byte[] audio, ChampionLineup lineup, float confidence, out bool uncertain)
+        private void RecognizeAudio(byte[] audio, ChampionLineup lineup, VoiceChoices choices, bool freeDictation)
         {
-            uncertain = false;
             using (var stream = new MemoryStream(audio, false))
             {
                 var format = new SpeechAudioFormatInfo(Microphone.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono);
@@ -100,34 +125,16 @@ namespace FrackSpellTimers
                 try
                 {
                     RecognitionResult result = engine.Recognize();
-                    if (result == null) return null;
-                    LastHeard = result.Text;
-                    Command best = null;
-                    float score = 0;
-                    foreach (var phrase in new[] { (RecognizedPhrase)result }.Concat(result.Alternates)
-                        .Where(phrase => phrase.Confidence >= confidence).OrderByDescending(phrase => phrase.Confidence))
+                    if (result == null) return;
+                    if (!freeDictation || choices.Count == 0) Status = "No pude confirmar: «" + result.Text + "».";
+                    foreach (var phrase in new[] { (RecognizedPhrase)result }.Concat(result.Alternates))
                     {
                         Command command;
-                        if (!TryReadPhrase(phrase, lineup, out command)) continue;
-                        if (best == null)
-                        {
-                            best = command;
-                            score = phrase.Confidence;
-                            if (score >= 0.72f) break;
-                        }
-                        else if (score - phrase.Confidence < 0.06f &&
-                            (best.UsedAt != command.UsedAt || best.Role != command.Role || best.Spell != command.Spell))
-                        {
-                            uncertain = true;
-                            return null;
-                        }
+                        if (phrase.Confidence >= 0.36f && TryReadPhrase(phrase, lineup, out command))
+                            choices.Add(command, phrase.Confidence, freeDictation);
                     }
-                    return best;
                 }
-                finally
-                {
-                    engine.SetInputToNull();
-                }
+                finally { engine.SetInputToNull(); }
             }
         }
 
@@ -164,28 +171,31 @@ namespace FrackSpellTimers
 
         internal static Grammar CreateGrammar(CultureInfo culture, ChampionLineup lineup = null)
         {
-            var time = new GrammarBuilder { Culture = culture };
-            time.Append(new GrammarBuilder(new Choices("minuto", "minutos")) { Culture = culture }, 0, 1);
-            time.Append(new Choices(VoiceSyntax.NumberForms(100)));
-            var seconds = new GrammarBuilder { Culture = culture };
-            seconds.Append(new GrammarBuilder(new Choices(VoiceSyntax.Separators)) { Culture = culture }, 0, 1);
-            seconds.Append(new Choices(VoiceSyntax.NumberForms(60)));
-            seconds.Append(new GrammarBuilder(new Choices("segundo", "segundos")) { Culture = culture }, 0, 1);
-            time.Append(seconds, 0, 1);
-
             var names = Command.Roles.Values.SelectMany(role => role);
             if (lineup != null) names = names.Concat(lineup.Aliases);
-            var target = new GrammarBuilder(new Choices(names.Distinct().ToArray())) { Culture = culture };
-            var spell = new GrammarBuilder(new Choices(Command.Spells.Values.SelectMany(aliases => aliases).ToArray())) { Culture = culture };
-            var timeFirst = new GrammarBuilder { Culture = culture };
-            timeFirst.Append(time);
-            timeFirst.Append(target);
-            timeFirst.Append(spell, 0, 1);
-            var targetFirst = new GrammarBuilder { Culture = culture };
-            targetFirst.Append(target);
-            targetFirst.Append(time);
-            targetFirst.Append(spell, 0, 1);
-            return new Grammar(new GrammarBuilder(new Choices(timeFirst, targetFirst)) { Culture = culture });
+            return BuildGrammar(culture, names.Distinct().ToArray());
+        }
+
+        private static Grammar BuildGrammar(CultureInfo culture, string[] names)
+        {
+            var seconds = new SrgsItem(
+                new SrgsItem(0, 1, new SrgsOneOf(VoiceSyntax.Separators)),
+                new SrgsOneOf(VoiceSyntax.NumberForms(60)),
+                new SrgsItem(0, 1, new SrgsOneOf("segundo", "segundos")));
+            var time = new SrgsRule("tiempo",
+                new SrgsItem(0, 1, new SrgsOneOf(VoiceSyntax.Prefixes)),
+                new SrgsOneOf(VoiceSyntax.NumberForms(100)),
+                new SrgsItem(0, 1, new SrgsOneOf(seconds, new SrgsItem("minuto"), new SrgsItem("minutos"))));
+            var target = new SrgsRule("destino", new SrgsOneOf(names));
+            var spell = new SrgsRule("hechizo", new SrgsOneOf(Command.Spells.Values.SelectMany(list => list).Distinct().ToArray()));
+            var order = new SrgsOneOf(
+                new SrgsItem(new SrgsRuleRef(time), new SrgsRuleRef(target), new SrgsItem(0, 1, new SrgsRuleRef(spell))),
+                new SrgsItem(new SrgsRuleRef(target), new SrgsRuleRef(time), new SrgsItem(0, 1, new SrgsRuleRef(spell))),
+                new SrgsItem(new SrgsRuleRef(target), new SrgsRuleRef(spell), new SrgsRuleRef(time)));
+            var root = new SrgsRule("comando", order) { Scope = SrgsRuleScope.Public };
+            var document = new SrgsDocument(root) { Culture = culture };
+            document.Rules.Add(time, target, spell);
+            return new Grammar(document);
         }
 
         public void Dispose() { engine.Dispose(); }
@@ -200,6 +210,7 @@ namespace FrackSpellTimers
         private IntPtr header;
         private IntPtr buffer;
         private bool prepared;
+        internal bool Active { get; private set; }
 
         internal Microphone()
         {
@@ -213,8 +224,6 @@ namespace FrackSpellTimers
                 Marshal.StructureToPtr(new WaveHeader { Data = buffer, Length = Capacity }, header, false);
                 Check(waveInPrepareHeader(device, header, HeaderSize));
                 prepared = true;
-                Check(waveInAddBuffer(device, header, HeaderSize));
-                Check(waveInStart(device));
             }
             catch
             {
@@ -223,9 +232,17 @@ namespace FrackSpellTimers
             }
         }
 
+        internal void Start()
+        {
+            Check(waveInAddBuffer(device, header, HeaderSize));
+            Check(waveInStart(device));
+            Active = true;
+        }
+
         internal byte[] Finish()
         {
             Check(waveInReset(device));
+            Active = false;
             var completed = (WaveHeader)Marshal.PtrToStructure(header, typeof(WaveHeader));
             byte[] audio = new byte[completed.Recorded];
             Marshal.Copy(buffer, audio, 0, audio.Length);
