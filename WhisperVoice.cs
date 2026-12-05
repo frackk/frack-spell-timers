@@ -70,8 +70,8 @@ namespace FrackSpellTimers
                 WorkingDirectory = directory,
                 Arguments = "-m " + WhisperFiles.Model + " -l es -ng -t " + Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2)) +
                     // Keep the stdout segment callback enabled for stdin audio. No output file is requested.
-                    " -bs 4 -nf -np -nt -of transcripcion -f - --grammar " + grammar +
-                    " --grammar-rule comando --grammar-penalty 5 --prompt \"Tiempos de partida en español. Doce treinta jungla. " +
+                    " -ac " + Math.Min(1500, Math.Max(400, pcm.Length / 640 + 150)) + " -bs 4 -nf -np -nt -of transcripcion -f - --grammar " + grammar +
+                    " --grammar-rule comando --grammar-penalty 14 --prompt \"Tiempos de partida en español. Doce treinta jungla. " +
                     "Mid siete cuarenta. Top, jungla, mid, ADC, sup, support. " + names + "\"",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8

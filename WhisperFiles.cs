@@ -10,17 +10,17 @@ namespace FrackSpellTimers
 {
     internal static class WhisperFiles
     {
-        internal const string Model = "small-q5_1.bin";
-        private const long ModelSize = 190085487;
+        internal const string Model = "large-v3-turbo-q5_0.bin";
+        private const long ModelSize = 574041195;
         private const string RuntimeUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip";
         private const string RuntimeHash = "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a";
-        private const string ModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-small-q5_1.bin";
-        private const string ModelHash = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+        private const string ModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin";
+        private const string ModelHash = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
 
         internal static string Prepare(Action<string> progress, CancellationToken stop)
         {
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlashVoz", "Voz");
-            string target = Path.Combine(root, "whisper-1.9.2-small-q5_1");
+            string target = Path.Combine(root, "whisper-1.9.2-large-v3-turbo-q5_0");
             if (Ready(target)) return target;
             Directory.CreateDirectory(root);
             using (var gate = new Mutex(false, @"Local\FrackSpellTimers.Voz.1.9.2"))
