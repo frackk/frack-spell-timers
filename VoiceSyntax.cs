@@ -112,6 +112,10 @@ namespace FrackSpellTimers
 
         private static bool TryTime(string text, out int minute, out int second)
         {
+            // Spanish dictation can write the number phonetically, especially before "sup".
+            // Apply these spellings only to the time after resolving the role or champion.
+            text = Regex.Replace(text, @"\b(?:dias|dies)\b", "diez");
+            text = Regex.Replace(text, @"(?<=\d)(?=[a-z])|(?<=[a-z])(?=\d)", " ");
             text = Regex.Replace(text, @"^(?:al )?minutos?\s+", "");
             text = Regex.Replace(text, @"\s+segundos?$", "");
             second = 0;
@@ -132,6 +136,20 @@ namespace FrackSpellTimers
                 if (TrySplit(parts, split, false, out minute, out second)) return true;
             for (int split = parts.Length - 1; split > 0; split--)
                 if (TrySplit(parts, split, true, out minute, out second)) return true;
+            if (parts.Length == 1 && text.Length >= 5)
+            {
+                for (int cut = 2; cut < text.Length - 1; cut++)
+                {
+                    int first, last;
+                    if (Cardinals.TryGetValue(text.Substring(0, cut), out first) &&
+                        Cardinals.TryGetValue(text.Substring(cut), out last) && last < 60)
+                    {
+                        minute = first;
+                        second = last;
+                        return true;
+                    }
+                }
+            }
             return false;
         }
 

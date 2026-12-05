@@ -68,6 +68,8 @@ namespace FrackSpellTimers
                     CheckChampion("Sup ocho quince support", rivals, "supp", "13:15supp", 8, 15);
                     CheckChampion("Malzahar veintiocho quince", rivals, "supp", "33:15supp", 28, 15);
                     CheckChampion("tres diez sup", rivals, "supp", "08:10supp", 3, 10);
+                    CheckChampion("Tres días sub.", rivals, "supp", "08:10supp", 3, 10);
+                    CheckChampion("Malzahar ochoquince", rivals, "supp", "13:15supp", 8, 15);
                     Command conflict;
                     if (VoiceSyntax.TryParse("jungla ocho quince support", rivals, out conflict))
                         throw new InvalidOperationException("Se aceptaron dos roles en conflicto.");
