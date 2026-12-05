@@ -42,6 +42,10 @@ jobs:
   dictado:
     needs: audio
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        voz: [espeak, daniela]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -51,11 +55,6 @@ jobs:
       - shell: pwsh
         run: |
           ./Build.ps1
-          $failed = 0
-          foreach ($voice in 'espeak','daniela') {
-            $run = Start-Process ./bin/FrackSpellTimers.exe -ArgumentList "--check-voice audio/$voice dictado.txt" -WorkingDirectory $PWD -PassThru -Wait
-            Write-Output $voice
-            Get-Content dictado.txt -Encoding utf8
-            $failed += $run.ExitCode
-          }
-          exit $failed
+          $run = Start-Process ./bin/FrackSpellTimers.exe -ArgumentList '--check-voice audio/${{ matrix.voz }} dictado.txt' -WorkingDirectory $PWD -PassThru -Wait
+          Get-Content dictado.txt -Encoding utf8
+          exit $run.ExitCode

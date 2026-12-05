@@ -35,8 +35,13 @@ namespace FrackSpellTimers
                 Status = "La señal del micrófono fue demasiado baja.";
                 return null;
             }
-            string transcript = Transcribe(speech, lineup);
             Command command;
+            string transcript = Transcribe(speech, lineup, false);
+            if (!VoiceSyntax.TryParse(transcript, lineup, out command) && transcript.Length != 0)
+            {
+                string second = Transcribe(speech, lineup, true);
+                if (VoiceSyntax.TryParse(second, lineup, out command)) transcript = second;
+            }
             if (VoiceSyntax.TryParse(transcript, lineup, out command))
             {
                 Status = transcript;
@@ -47,9 +52,10 @@ namespace FrackSpellTimers
             return null;
         }
 
-        private string Transcribe(byte[] pcm, ChampionLineup lineup)
+        private string Transcribe(byte[] pcm, ChampionLineup lineup, bool guided)
         {
             stop.ThrowIfCancellationRequested();
+            if (!guided) return Run(pcm, lineup, null);
             string grammar = "dictado-" + Guid.NewGuid().ToString("N") + ".gbnf";
             string path = Path.Combine(directory, grammar);
             try
@@ -70,9 +76,9 @@ namespace FrackSpellTimers
                 WorkingDirectory = directory,
                 Arguments = "-m " + WhisperFiles.Model + " -l es -ng -t " + Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2)) +
                     // Keep the stdout segment callback enabled for stdin audio. No output file is requested.
-                    " -ac " + Math.Min(1500, Math.Max(400, pcm.Length / 640 + 150)) + " -bs 4 -nf -np -nt -of transcripcion -f - --grammar " + grammar +
-                    " --grammar-rule comando --grammar-penalty 14 --prompt \"Tiempos de partida en español. Doce treinta jungla. " +
-                    "Mid siete cuarenta. Top, jungla, mid, ADC, sup, support. " + names + "\"",
+                    " -bs 3 -nf -np -nt -of transcripcion -f -" +
+                    (grammar == null ? "" : " --grammar " + grammar + " --grammar-rule comando --grammar-penalty 8") +
+                    " --prompt \"Minutos y segundos en League of Legends. Top, jungla, mid, ADC, sup, support. " + names + "\"",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8
             };
@@ -115,7 +121,9 @@ namespace FrackSpellTimers
 
         internal static void WriteWave(Stream output, byte[] pcm)
         {
-            int length = Math.Max(pcm.Length, Microphone.SampleRate * 2 * 12 / 10);
+            int leadBytes = Microphone.SampleRate / 2;
+            int length = Math.Max(2 * Microphone.SampleRate * 2, leadBytes + pcm.Length + Microphone.SampleRate);
+            int tailBytes = length - leadBytes - pcm.Length;
             using (var writer = new BinaryWriter(output, Encoding.ASCII, true))
             {
                 writer.Write(Encoding.ASCII.GetBytes("RIFF"));
@@ -130,8 +138,9 @@ namespace FrackSpellTimers
                 writer.Write((short)16);
                 writer.Write(Encoding.ASCII.GetBytes("data"));
                 writer.Write(length);
+                writer.Write(new byte[leadBytes]);
                 writer.Write(pcm);
-                if (length > pcm.Length) writer.Write(new byte[length - pcm.Length]);
+                writer.Write(new byte[tailBytes]);
             }
         }
 
