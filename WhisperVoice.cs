@@ -70,13 +70,16 @@ namespace FrackSpellTimers
         {
             string names = lineup == null ? "" : string.Join(", ", lineup.Champions.Select(c =>
                 Regex.Replace(c.Name, @"[^\p{L}\p{N} '-]", "")));
+            // One encoder frame spans 20 ms of 16 kHz mono PCM. Include the WAV padding and a margin.
+            int frames = (pcm.Length + 639) / 640;
+            int context = grammar == null ? Math.Max(192, frames + 80) : Math.Max(640, frames + 80);
             var start = new ProcessStartInfo
             {
                 FileName = Path.Combine(directory, "whisper-cli.exe"),
                 WorkingDirectory = directory,
                 Arguments = "-m " + WhisperFiles.Model + " -l es -ng -t " + Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2)) +
                     // Keep the stdout segment callback enabled for stdin audio. No output file is requested.
-                    " -bs 3 -nf -np -nt -of transcripcion -f -" +
+                    " -ac " + Math.Min(1500, context) + " -bs 3 -nf -np -nt -of transcripcion -f -" +
                     (grammar == null ? "" : " --grammar " + grammar + " --grammar-rule comando --grammar-penalty 8") +
                     " --prompt \"Minutos y segundos en League of Legends. Top, jungla, mid, ADC, sup, support. " + names + "\"",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13
+
+- El reconocimiento adapta la ventana de audio a la duración del dictado. El segundo intento conserva un margen mayor para frases difíciles.
+
 ## 0.12 · 2026-12-04
 
 - Dictado local con Whisper multilingüe. Se descarga y verifica al primer inicio y recibe los nombres de los rivales de esa partida.
